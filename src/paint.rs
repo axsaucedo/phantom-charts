@@ -1,6 +1,6 @@
 // Paints shapes with the Mac's own drawing (Core Graphics and Core Text), as the Phactory Floor does.
 use charts::Colour;
-use charts::shapes::{Align, Drawing, Fill, Rect, Shape, Step, Stroke};
+use charts::shapes::{Align, Fill, Rect, Shape, Step, Stroke};
 use objc2_core_foundation::*;
 use objc2_core_graphics::*;
 use objc2_core_text::*;
@@ -60,9 +60,11 @@ fn colour(c: Colour) -> CFRetained<CGColor> {
     CGColor::new_generic_rgb(r, g, b, a)
 }
 
-/// The picture, four bytes a pixel, each colour multiplied with its alpha. Where nothing is drawn it is clear.
-pub fn paint(d: &Drawing, fonts: &Fonts, width: usize, height: usize, scale: f64) -> Option<Vec<u8>> {
-    let mut px = vec![0u8; width * height * 4];
+/// Paints on `px`, four bytes a pixel, each colour multiplied with its alpha. All 0 is clear.
+pub fn paint(shapes: &[Shape], fonts: &Fonts, mut px: Vec<u8>, width: usize, height: usize, scale: f64) -> Option<Vec<u8>> {
+    if px.len() != width * height * 4 {
+        return None;
+    }
     let space = CGColorSpace::new_device_rgb()?;
     // SAFETY: the context writes into `px`, which is that large and lives longer.
     let ctx = unsafe { CGBitmapContextCreate(px.as_mut_ptr().cast(), width, height, 8, width * 4, Some(&space), CGImageAlphaInfo::PremultipliedLast.0) }?;
@@ -70,7 +72,7 @@ pub fn paint(d: &Drawing, fonts: &Fonts, width: usize, height: usize, scale: f64
     // Core Graphics counts from the bottom, we from the top.
     CGContext::translate_ctm(c, 0.0, height as f64);
     CGContext::scale_ctm(c, scale, -scale);
-    for s in &d.shapes {
+    for s in shapes {
         match s {
             Shape::Box { at, round, foot, fill, edge } => {
                 CGContext::begin_path(c);
