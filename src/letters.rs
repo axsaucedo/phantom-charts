@@ -220,9 +220,12 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
     }
     // Its word stands in the line, where that is free for its length.
     let long = c.target_name.chars().count();
-    let named = c.target.iter().enumerate().filter_map(|(k, t)| t.map(|t| (place(k).0, row_of(t)))).find(|(a, r)| a + long < x0 + w && (*a..a + long + 1).all(|x| g.rows[*r][x].c == '╌'));
-    if let Some((x, r)) = named {
-        g.put(&(c.target_name.clone() + " "), x, r, TARGET);
+    let runs: Vec<(usize, usize)> = c.target.iter().enumerate().filter_map(|(k, t)| t.map(|t| (place(k).0, row_of(t)))).filter(|(a, _)| a + long < x0 + w).collect();
+    if let Some((x, r)) = runs.iter().find(|(a, r)| (*a..a + long + 1).all(|x| g.rows[*r][x].c == '╌')) {
+        g.put(&(c.target_name.clone() + " "), *x, *r, TARGET);
+    } else if let Some((x, r)) = runs.iter().map(|(a, r)| (*a, r - 1)).find(|(a, r)| *r > y && (*a..a + long).all(|x| matches!(g.rows[*r][x].c, ' ' | '·'))) {
+        // Else above it.
+        g.put(&c.target_name, x, r, TARGET);
     }
     let given: Vec<usize> = (0..c.labels.len()).filter(|k| !c.labels[*k].is_empty()).collect();
     let widest = given.iter().map(|k| c.labels[*k].chars().count()).max().unwrap_or(0) + 1;

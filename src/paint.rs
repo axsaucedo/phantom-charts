@@ -1,4 +1,4 @@
-// Paints shapes with the Mac's own drawing (Core Graphics and Core Text), as the Phactory Floor does.
+// Paints shapes with the Mac's own drawing (Core Graphics and Core Text).
 use charts::Colour;
 use charts::shapes::{Align, Fill, Rect, Shape, Step, Stroke};
 use objc2_core_foundation::*;
@@ -10,8 +10,11 @@ use std::ptr;
 /// Where the letters' own line begins below the top of a text, by the size of the font.
 const BASE: f64 = 0.98;
 
+/// A font by ten times its size, and whether it is bold.
+type Known = ((u32, bool), CFRetained<CTFont>);
+
 #[derive(Default)]
-pub struct Fonts(RefCell<Vec<((u32, bool), CFRetained<CTFont>)>>);
+pub struct Fonts(RefCell<Vec<Known>>);
 
 impl Fonts {
     fn get(&self, size: f64, bold: bool) -> CFRetained<CTFont> {

@@ -1,9 +1,9 @@
 [package]
-name = "terminal-charts"
+name = "phantom-charts"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Charts for a terminal: numbers in, shapes or letters out"
+description = "Charts for the terminal: painted where it shows pictures, in letters where it does not"
 
 [lib]
 name = "charts"

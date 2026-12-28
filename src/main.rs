@@ -9,7 +9,8 @@ mod paint;
 const HELP: &str = "charts < PAGE.json                                   a picture in Ghostty and in ph, letters elsewhere and into a file
 charts --letters [--colour] [--size 65x47] < PAGE.json   letters, for so many columns and rows
 charts --png FILE [--size 1040x1551] < PAGE.json     a picture of so many pixels, with a clear ground, and on standard output
-                                                     where each mark is, as JSON. A cell counts as 16 by 33 pixels
+                                                     where each mark is, as JSON. A cell counts as 16 by 33 pixels.
+                                                     With --ground #0d0718 it has a ground of that colour
 charts --picture [--size 65x47] < PAGE.json          the picture for a terminal, also into a file, which cat shows
 charts --live PAGE.json                              the page in this terminal, with the numbers under the pointer.
                                                      It changes when the file does. l is letters, q ends
@@ -23,7 +24,7 @@ fn main() {
 }
 
 fn run(args: Vec<String>) -> Result<(), String> {
-    let (mut mode, mut to, mut size, mut colour) = ("", String::new(), None, false);
+    let (mut mode, mut to, mut size, mut colour, mut ground) = ("", String::new(), None, false, None);
     let mut args = args.iter();
     while let Some(a) = args.next() {
         let mut next = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
@@ -34,6 +35,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             "--colour" => colour = true,
             "--live" => (mode, to) = ("live", next("a file")?.clone()),
             "--png" => (mode, to) = ("png", next("a file")?.clone()),
+            "--ground" => ground = Some(charts::colour(next("a colour")?)?),
             "--size" => {
                 let s = next("a size as 65x47")?;
                 let two = s.split_once('x').and_then(|(w, h)| Some((w.parse::<usize>().ok()?, h.parse::<usize>().ok()?)));
@@ -66,12 +68,12 @@ fn run(args: Vec<String>) -> Result<(), String> {
     }
     if mode == "png" {
         let (w, h) = size.unwrap_or((1040, 1551));
-        let (png, d) = picture(&page, w, h)?;
+        let (png, d) = picture(&page, w, h, ground)?;
         std::fs::write(&to, png).map_err(|e| format!("{to}: {e}"))?;
         return give(&mut out, areas(&page, &d, w, h).as_bytes());
     }
     let (cols, rows) = cells(size, mode)?;
-    let (png, _) = picture(&page, cols * 16, rows * 33)?;
+    let (png, _) = picture(&page, cols * 16, rows * 33, ground)?;
     give(&mut out, printed(&png, &letters::draw(&page, cols, rows).plain(), cols, rows).as_bytes())
 }
 
@@ -83,18 +85,19 @@ fn cells(size: Option<(usize, usize)>, mode: &str) -> Result<(usize, usize), Str
 }
 
 #[cfg(target_os = "macos")]
-fn picture(page: &Page, w: usize, h: usize) -> Result<(Vec<u8>, charts::shapes::Drawing), String> {
+fn picture(page: &Page, w: usize, h: usize, ground: Option<charts::Colour>) -> Result<(Vec<u8>, charts::shapes::Drawing), String> {
     if w < 160 || h < 99 {
         return Err(format!("the size is {w}x{h}, and a picture has at least 160x99 pixels"));
     }
     let fonts = paint::Fonts::default();
     let d = charts::shapes::draw(page, w as f64, h as f64, &|t, s, b| fonts.wide(t, s, b));
-    let png = paint::paint(&d.shapes, &fonts, vec![0; w * h * 4], w, h, 1.0).and_then(|px| paint::png(px, w, h)).ok_or("the Mac gave no picture")?;
+    let clear = ground.unwrap_or([0; 4]).repeat(w * h);
+    let png = paint::paint(&d.shapes, &fonts, clear, w, h, 1.0).and_then(|px| paint::png(px, w, h)).ok_or("the Mac gave no picture")?;
     Ok((png, d))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn picture(_: &Page, _: usize, _: usize) -> Result<(Vec<u8>, charts::shapes::Drawing), String> {
+fn picture(_: &Page, _: usize, _: usize, _: Option<charts::Colour>) -> Result<(Vec<u8>, charts::shapes::Drawing), String> {
     Err("pictures need a Mac so far, --letters works everywhere".into())
 }
 

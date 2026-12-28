@@ -308,18 +308,22 @@ impl Map<'_> {
 
     fn colour(&self, usual: &str) -> Result<Colour, String> {
         let s = self.text("colour")?;
-        let name = if s.is_empty() { usual } else { &s };
-        let hex = match name {
-            "purple" => "#a870ff",
-            "blue" => "#00b0ff",
-            "pink" => "#ff5e87",
-            "amber" => "#ffb020",
-            "green" => "#2ee6a0",
-            "red" => "#ff3b4e",
-            "grey" => "#6b5a8e",
-            h => h,
-        };
-        let n = hex.strip_prefix('#').filter(|h| h.len() == 6).and_then(|h| u32::from_str_radix(h, 16).ok());
-        n.map(|n| [(n >> 16) as u8, (n >> 8) as u8, n as u8, 255]).ok_or(format!("{}: the colour \"{name}\" is neither a name nor #rrggbb", self.whose))
+        colour(if s.is_empty() { usual } else { &s }).map_err(|e| format!("{}: {e}", self.whose))
     }
+}
+
+/// A colour by its name or as #rrggbb.
+pub fn colour(name: &str) -> Result<Colour, String> {
+    let hex = match name {
+        "purple" => "#a870ff",
+        "blue" => "#00b0ff",
+        "pink" => "#ff5e87",
+        "amber" => "#ffb020",
+        "green" => "#2ee6a0",
+        "red" => "#ff3b4e",
+        "grey" => "#6b5a8e",
+        h => h,
+    };
+    let n = hex.strip_prefix('#').filter(|h| h.len() == 6).and_then(|h| u32::from_str_radix(h, 16).ok());
+    n.map(|n| [(n >> 16) as u8, (n >> 8) as u8, n as u8, 255]).ok_or(format!("the colour \"{name}\" is neither a name nor #rrggbb"))
 }
