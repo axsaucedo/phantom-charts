@@ -254,7 +254,7 @@ fn show(tty: &mut Tty, page: Page, file: &PathBuf, seen: &mut Option<(SystemTime
         for e in events(&mut tty.buf) {
             match e {
                 In::Key('q' | '\x03') => return Ok(()),
-                In::Key('\x1b') => lit = None,
+                In::Key('\x1b') | In::Gone => lit = None,
                 In::Key('l') if shows => {
                     l.letters = !l.letters;
                     let s = l.clear();
@@ -307,6 +307,7 @@ fn show(tty: &mut Tty, page: Page, file: &PathBuf, seen: &mut Option<(SystemTime
 enum In {
     Key(char),
     Mouse(f64, f64),
+    Gone,
 }
 
 /// Keys and the pointer out of what came in. What is not whole yet stays.
@@ -318,6 +319,10 @@ fn events(buf: &mut Vec<u8>) -> Vec<In> {
             let s = String::from_utf8_lossy(&buf[2..end + 3]).into_owned();
             if let Some(m) = s.strip_prefix('<') {
                 let v: Vec<f64> = m[..m.len() - 1].split(';').filter_map(|v| v.parse().ok()).collect();
+                // 256: the pointer has left, and the place in the report means nothing.
+                if v.first().is_some_and(|b| *b as u32 & 256 != 0) {
+                    out.push(In::Gone);
+                } else
                 // Let go says nothing new, and the wheel has nowhere to go.
                 if let ([b, x, y], true) = (&v[..], m.ends_with('M')) && (*b as u32) & 64 == 0 {
                     out.push(In::Mouse(*x, *y));
@@ -346,6 +351,8 @@ mod tests {
         assert_eq!(events(&mut b), [In::Key('l')]);
         b.extend(b"00M\x1b[<0;1;2mq");
         assert_eq!(events(&mut b), [In::Mouse(120.0, 700.0), In::Key('q')]);
+        b.extend(b"\x1b[<288;0;0M");
+        assert_eq!(events(&mut b), [In::Gone]);
         assert!(b.is_empty());
     }
 }
