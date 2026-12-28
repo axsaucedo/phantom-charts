@@ -1,0 +1,325 @@
+//! Charts for a terminal: numbers in, shapes or letters out. A page is plain data. `shapes::draw` gives back what to paint and
+//! where each mark is, and `letters::draw` gives the same page as letters, for a terminal without pictures.
+pub mod json;
+pub mod letters;
+pub mod shapes;
+use json::Json;
+
+/// Red, green, blue and how much it covers.
+pub type Colour = [u8; 4];
+pub const INK: Colour = [0xf1, 0xea, 0xff, 255];
+pub const DIM: Colour = [0x8f, 0x8a, 0xa3, 255];
+pub const GREY: Colour = [0x6b, 0x5a, 0x8e, 255];
+pub const TARGET: Colour = [0x2e, 0xe6, 0xa0, 255];
+/// The usual ground of the terminal, which letters mix with to be darker.
+pub const GROUND: Colour = [0x0d, 0x07, 0x18, 255];
+
+/// A number, or None where nothing was counted.
+pub type Values = Vec<Option<f64>>;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    /// A large number over the whole width, with its values small beside it.
+    Large,
+    /// A smaller number. Two stand side by side.
+    Number,
+    Line,
+    Bars,
+    Rows,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Row {
+    pub name: String,
+    pub value: f64,
+    pub note: String,
+    pub earlier: Option<f64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Chart {
+    pub kind: Kind,
+    pub title: String,
+    pub note: String,
+    pub colour: Colour,
+    /// What the values are, for the words under the pointer: "commits".
+    pub unit: String,
+    pub values: Values,
+    /// Under the marks. An empty one is not written.
+    pub labels: Vec<String>,
+    /// The same, longer, for the words under the pointer.
+    pub spans: Vec<String>,
+    /// One for each value, since it can change, and None where there is none.
+    pub target: Values,
+    pub target_name: String,
+    pub earlier: Values,
+    pub earlier_name: String,
+    /// The darker part at the foot of each bar.
+    pub part: Values,
+    pub part_name: String,
+    /// Hours of rest, from and up to, not with it.
+    pub rest: Vec<(usize, usize)>,
+    /// The value that is not finished yet. What comes after it lies ahead.
+    pub now: Option<usize>,
+    /// A large or a smaller number as it is written, what follows it, and the lines under it.
+    pub value: String,
+    pub of: String,
+    pub under: Vec<String>,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Page {
+    pub title: String,
+    pub note: String,
+    pub charts: Vec<Chart>,
+}
+
+impl Page {
+    pub fn read(text: &str) -> Result<Page, String> {
+        let j = json::parse(text)?;
+        let m = Map::of(&j, "the page")?;
+        m.only(&["title", "note", "charts"])?;
+        let charts = m.list("charts")?.iter().enumerate().map(|(i, c)| Chart::read(c, &format!("chart {}", i + 1))).collect::<Result<Vec<_>, _>>()?;
+        if charts.is_empty() {
+            return Err("the page has no charts".into());
+        }
+        Ok(Page { title: m.text("title")?, note: m.text("note")?, charts })
+    }
+}
+
+impl Chart {
+    fn read(j: &Json, whose: &str) -> Result<Chart, String> {
+        let m = Map::of(j, whose)?;
+        let kind = match m.text("kind")?.as_str() {
+            "large" => Kind::Large,
+            "number" => Kind::Number,
+            "line" => Kind::Line,
+            "bars" => Kind::Bars,
+            "rows" => Kind::Rows,
+            k => return Err(format!("{whose}: kind is \"{k}\" and not large, number, line, bars or rows")),
+        };
+        m.only(match kind {
+            Kind::Large => &["kind", "title", "colour", "unit", "values", "labels", "spans", "value", "of", "under", "now"],
+            Kind::Number => &["kind", "title", "colour", "value", "of", "under"],
+            Kind::Line | Kind::Bars => &["kind", "title", "note", "colour", "unit", "values", "labels", "spans", "target", "target_name", "earlier", "earlier_name", "part", "part_name", "rest", "now"],
+            Kind::Rows => &["kind", "title", "note", "colour", "unit", "rows", "earlier_name"],
+        })?;
+        let values = m.values("values", 0)?;
+        let n = values.len();
+        if matches!(kind, Kind::Line | Kind::Bars) && n == 0 {
+            return Err(format!("{whose}: it has no values"));
+        }
+        let mut target = m.values("target", n)?;
+        // One number holds for all.
+        if let Some(Json::Num(t)) = m.get("target") {
+            target = vec![Some(*t); n];
+        }
+        let mut rows = Vec::new();
+        if kind == Kind::Rows {
+            for (i, r) in m.list("rows")?.iter().enumerate() {
+                let r = Map::of(r, &format!("{whose}, row {}", i + 1))?;
+                r.only(&["name", "value", "note", "earlier"])?;
+                rows.push(Row { name: r.text("name")?, value: r.number("value")?.ok_or(format!("{}: it has no value", r.whose))?, note: r.text("note")?, earlier: r.number("earlier")? });
+            }
+        }
+        let mut rest = Vec::new();
+        for r in m.list("rest")? {
+            match r {
+                Json::List(r) => match r[..] {
+                    [Json::Num(a), Json::Num(b)] if a >= 0.0 && b >= a && b <= n as f64 => rest.push((a as usize, b as usize)),
+                    _ => return Err(format!("{whose}: rest is a list of [from, to], both from 0 to {n}")),
+                },
+                _ => return Err(format!("{whose}: rest is a list of [from, to]")),
+            }
+        }
+        let now = m.number("now")?.map(|v| v as usize);
+        if now.is_some_and(|v| v >= n) {
+            return Err(format!("{whose}: now is the place of a value, from 0, and there are {n}"));
+        }
+        let or = |s: String, d: &str| if s.is_empty() { d.to_string() } else { s };
+        Ok(Chart {
+            kind,
+            title: m.text("title")?,
+            note: m.text("note")?,
+            colour: m.colour(if kind == Kind::Line { "blue" } else { "purple" })?,
+            unit: m.text("unit")?,
+            labels: m.texts("labels", n)?,
+            spans: m.texts("spans", n)?,
+            target,
+            target_name: or(m.text("target_name")?, "target"),
+            earlier: m.values("earlier", n)?,
+            earlier_name: or(m.text("earlier_name")?, "before"),
+            part: m.values("part", n)?,
+            part_name: m.text("part_name")?,
+            rest,
+            now,
+            value: m.text("value")?,
+            of: m.text("of")?,
+            under: m.texts("under", 0)?,
+            rows,
+            values,
+        })
+    }
+
+    /// The highest that has to fit, of all that is drawn. Never 0.
+    pub fn top(&self) -> f64 {
+        let all = [&self.values, &self.target, &self.earlier].into_iter().flatten().flatten().copied().fold(0.0, f64::max);
+        if all > 0.0 { all } else { 1.0 }
+    }
+
+    /// The place of the highest value, the first of them. None if all are 0 or none.
+    pub fn highest(&self) -> Option<usize> {
+        (0..self.values.len()).filter(|i| self.values[*i].is_some_and(|v| v > 0.0)).fold(None, |b: Option<usize>, i| if b.is_some_and(|b| self.values[b] >= self.values[i]) { b } else { Some(i) })
+    }
+
+    /// Lies after the value that is not finished yet.
+    pub fn ahead(&self, i: usize) -> bool {
+        self.now.is_some_and(|n| i > n)
+    }
+
+    /// How a mark is called: "16:00 to 17:00", else its label.
+    pub fn name(&self, i: usize) -> String {
+        if self.kind == Kind::Rows { return self.rows[i].name.clone() }
+        [&self.spans, &self.labels].into_iter().filter_map(|l| l.get(i)).find(|s| !s.is_empty()).cloned().unwrap_or_else(|| (i + 1).to_string())
+    }
+
+    /// What stands at a mark: a name, and the number or None if it was not counted.
+    pub fn says(&self, i: usize) -> Vec<(String, Option<f64>)> {
+        if self.kind == Kind::Rows {
+            let r = &self.rows[i];
+            return [(self.unit.clone(), Some(r.value))].into_iter().chain(r.earlier.map(|e| (self.earlier_name.clone(), Some(e)))).collect();
+        }
+        let mut out = vec![(self.unit.clone(), self.values[i])];
+        out.extend(self.part.get(i).map(|v| (self.part_name.clone(), *v)));
+        out.extend(self.target.get(i).copied().flatten().map(|v| (self.target_name.clone(), Some(v))));
+        out.extend(self.earlier.get(i).map(|v| (self.earlier_name.clone(), *v)));
+        out
+    }
+}
+
+/// 1234 is 1,234, and 6.13 is 6.1.
+pub fn number(v: f64) -> String {
+    let r = (v * 10.0).round() / 10.0;
+    let whole = format!("{}", r.trunc() as i64);
+    let mut out = String::new();
+    for (i, c) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if r.fract() == 0.0 { out } else { format!("{out}.{}", (r.fract() * 10.0).round() as i64) }
+}
+
+/// Round steps up to `most`: 1, 2 or 5 times a power of ten, at most so many of them.
+pub fn ticks(most: f64, at_most: usize) -> Vec<f64> {
+    let p = 10f64.powf((most / at_most as f64).log10().floor());
+    let step = [1.0, 2.0, 5.0, 10.0].map(|m| m * p).into_iter().find(|s| most / s <= at_most as f64).unwrap_or(p * 10.0);
+    (0..=(most / step) as usize).map(|i| i as f64 * step).collect()
+}
+
+pub fn mix(a: Colour, b: Colour, t: f64) -> Colour {
+    std::array::from_fn(|i| (a[i] as f64 * (1.0 - t) + b[i] as f64 * t).round() as u8)
+}
+
+pub fn fade(c: Colour, a: f64) -> Colour {
+    [c[0], c[1], c[2], (c[3] as f64 * a.clamp(0.0, 1.0)).round() as u8]
+}
+
+/// One object of the JSON, with whose it is for the errors.
+struct Map<'a> {
+    m: &'a [(String, Json)],
+    whose: String,
+}
+
+impl Map<'_> {
+    fn of<'a>(j: &'a Json, whose: &str) -> Result<Map<'a>, String> {
+        match j {
+            Json::Map(m) => Ok(Map { m, whose: whose.into() }),
+            _ => Err(format!("{whose} is not an object {{...}}")),
+        }
+    }
+
+    fn get(&self, k: &str) -> Option<&Json> {
+        self.m.iter().find(|x| x.0 == k).map(|x| &x.1).filter(|v| **v != Json::Null)
+    }
+
+    /// A name that is written wrong is an error, or a chart would lack something and nobody knew why.
+    fn only(&self, known: &[&str]) -> Result<(), String> {
+        match self.m.iter().find(|x| !known.contains(&x.0.as_str())) {
+            Some(x) => Err(format!("{}: \"{}\" is unknown here. Known are {}", self.whose, x.0, known.join(", "))),
+            None => Ok(()),
+        }
+    }
+
+    fn text(&self, k: &str) -> Result<String, String> {
+        match self.get(k) {
+            None => Ok(String::new()),
+            Some(Json::Str(s)) => Ok(s.clone()),
+            Some(Json::Num(n)) => Ok(number(*n)),
+            _ => Err(format!("{}: {k} is not a text", self.whose)),
+        }
+    }
+
+    fn checked(&self, k: &str, v: &Json) -> Result<Option<f64>, String> {
+        match v {
+            Json::Null => Ok(None),
+            Json::Num(n) if (0.0..1e15).contains(n) => Ok(Some(*n)),
+            _ => Err(format!("{}: {k} has something that is not a number from 0 or null", self.whose)),
+        }
+    }
+
+    fn number(&self, k: &str) -> Result<Option<f64>, String> {
+        self.get(k).map_or(Ok(None), |v| self.checked(k, v))
+    }
+
+    fn list(&self, k: &str) -> Result<&[Json], String> {
+        match self.get(k) {
+            None => Ok(&[]),
+            Some(Json::List(l)) => Ok(l),
+            _ => Err(format!("{}: {k} is not a list", self.whose)),
+        }
+    }
+
+    /// As many as `n`, if that is not 0, or none at all.
+    fn long(&self, k: &str, have: usize, n: usize) -> Result<(), String> {
+        if n > 0 && have > 0 && have != n { Err(format!("{}: {k} has {have} and values has {n}", self.whose)) } else { Ok(()) }
+    }
+
+    fn values(&self, k: &str, n: usize) -> Result<Values, String> {
+        if k == "target" && matches!(self.get(k), Some(Json::Num(_))) {
+            return self.number(k).map(|_| Vec::new());
+        }
+        let out = self.list(k)?.iter().map(|v| self.checked(k, v)).collect::<Result<Values, _>>()?;
+        self.long(k, out.len(), n).map(|_| out)
+    }
+
+    fn texts(&self, k: &str, n: usize) -> Result<Vec<String>, String> {
+        let one = |v: &Json| match v {
+            Json::Str(s) => Ok(s.clone()),
+            Json::Null => Ok(String::new()),
+            Json::Num(v) => Ok(number(*v)),
+            _ => Err(format!("{}: {k} has something that is not a text", self.whose)),
+        };
+        let out = self.list(k)?.iter().map(one).collect::<Result<Vec<_>, _>>()?;
+        self.long(k, out.len(), n).map(|_| out)
+    }
+
+    fn colour(&self, usual: &str) -> Result<Colour, String> {
+        let s = self.text("colour")?;
+        let name = if s.is_empty() { usual } else { &s };
+        let hex = match name {
+            "purple" => "#a870ff",
+            "blue" => "#00b0ff",
+            "pink" => "#ff5e87",
+            "amber" => "#ffb020",
+            "green" => "#2ee6a0",
+            "red" => "#ff3b4e",
+            "grey" => "#6b5a8e",
+            h => h,
+        };
+        let n = hex.strip_prefix('#').filter(|h| h.len() == 6).and_then(|h| u32::from_str_radix(h, 16).ok());
+        n.map(|n| [(n >> 16) as u8, (n >> 8) as u8, n as u8, 255]).ok_or(format!("{}: the colour \"{name}\" is neither a name nor #rrggbb", self.whose))
+    }
+}
