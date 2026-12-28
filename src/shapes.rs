@@ -240,6 +240,14 @@ impl Drawer<'_> {
         let mut text = text.to_string();
         let mut wide = (self.measure)(&text, size, bold);
         if wide > room {
+            // By halves first, since a long one takes too long to be measured again for each letter that goes.
+            loop {
+                let half: String = text.chars().take(text.chars().count() / 2).collect();
+                if half.is_empty() || (self.measure)(&half, size, bold) <= room {
+                    break;
+                }
+                text = half;
+            }
             while wide > room && text.pop().is_some() {
                 wide = (self.measure)(&format!("{}\u{2026}", text.trim_end()), size, bold);
             }

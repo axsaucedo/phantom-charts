@@ -178,3 +178,15 @@ fn a_text_steers_no_terminal() {
     let e = Page::read(&format!("{{\"{odd}\":1}}")).unwrap_err();
     assert!(!e.contains(char::is_control), "{e:?}");
 }
+
+#[test]
+fn a_long_text_is_not_measured_for_each_letter() {
+    let p = Page::read(&format!("{{\"title\":\"{}\",\"charts\":[{{\"kind\":\"number\",\"title\":\"t\",\"value\":\"1\"}}]}}", "x".repeat(20_000))).unwrap();
+    let letters = std::cell::Cell::new(0);
+    let d = draw(&p, 1040.0, 1551.0, &|s: &str, size: f64, bold: bool| {
+        letters.set(letters.get() + s.chars().count());
+        wide(s, size, bold)
+    });
+    assert!(d.shapes.iter().any(|s| matches!(s, Shape::Text { text, .. } if text.starts_with("xx") && text.ends_with('\u{2026}'))));
+    assert!(letters.get() < 200_000, "{} letters are measured", letters.get());
+}
