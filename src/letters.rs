@@ -145,11 +145,12 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
     let marks = ticks(top, 3);
     let x0 = marks.iter().map(|v| number(*v).chars().count()).max().unwrap_or(1).max(3) + 1;
     let room = cols.saturating_sub(x0).max(1);
-    // Bars are all as wide as each other, so what is left stays free at the right.
+    // Bars are all as wide as each other, so what is left stays free at the right. Thin ones spread over the whole.
     let slot = (room / n).max(1);
-    let w = if c.kind == Kind::Bars { (slot * n).min(room) } else { room };
+    let w = if c.kind == Kind::Bars && slot > 1 { slot * n } else { room };
+    let bar = |k: usize| x0 + if n <= room { k * w / n } else { k };
     let row_of = |v: f64| y + 1 + (((1.0 - v / top) * high as f64) as usize).min(high - 1);
-    let col_of = |k: usize| if c.kind == Kind::Bars { x0 + k * slot } else { x0 + (k * 2 + 1) * w / (2 * n) };
+    let col_of = |k: usize| if c.kind == Kind::Bars { bar(k) } else { x0 + (k * 2 + 1) * w / (2 * n) };
     for v in &marks {
         for x in 0..w {
             g.set(x0 + x, row_of(*v), Cell { c: '·', ink: FAINT, ground: None });
@@ -170,7 +171,7 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
         let eighths = |v: f64| if v > 0.0 { ((v / top * (high * 8) as f64).round() as usize).max(1) } else { 0 };
         dots(g, &c.earlier, x0, y + 1, w, high, top, mix(DIM, GROUND, 0.3));
         for k in 0..n.min(room) {
-            let x = x0 + k * slot;
+            let x = bar(k);
             match c.values[k] {
                 _ if c.ahead(k) => {}
                 None => g.set(x + (bw - 1) / 2, y + high, Cell { c: '·', ink: GREY, ground: None }),
@@ -207,7 +208,7 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
             }
         }
     }
-    let place = |k: usize| if c.kind == Kind::Bars { (x0 + k * slot, x0 + (k + 1) * slot) } else { (x0 + k * w / n, x0 + (k + 1) * w / n) };
+    let place = |k: usize| if c.kind == Kind::Bars { (bar(k), bar(k + 1)) } else { (x0 + k * w / n, x0 + (k + 1) * w / n) };
     let free = |g: &Grid, x: usize, r: usize| matches!(g.rows.get(r).and_then(|l| l.get(x)).map(|c| c.c), Some(' ' | '·' | '╌'));
     for (k, t) in c.target.iter().enumerate() {
         let Some(t) = t else { continue };

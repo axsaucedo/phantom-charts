@@ -220,14 +220,17 @@ impl Drawer<'_> {
     }
 
     fn large(&mut self, c: &Chart, i: usize, r: Rect) {
-        let left = if c.values.is_empty() { r.w } else { r.w * 0.36 };
+        // The words come first, and the curve has what they leave.
+        let words = c.under.iter().chain([&c.title]).map(|s| (self.measure)(s, 22.0, false)).fold((self.measure)(&c.value, 66.0, true) + (self.measure)(&c.of, 22.0, false) + 12.0, f64::max) + 48.0;
+        let shown = c.values.len() > 1 && words < r.w * 0.75;
+        let left = if shown { words.max(r.w * 0.36) } else { r.w };
         self.text(&c.title, r.x + 18.0, r.y + 12.0, 22.0, false, DIM, Align::Left, left - 26.0);
         let wide = self.text(&c.value, r.x + 17.0, r.y + 32.0, 66.0, true, INK, Align::Left, r.w - 34.0);
-        self.text(&c.of, r.x + 29.0 + wide, r.y + 75.0, 22.0, false, DIM, Align::Left, left.max(r.w * 0.36) - wide - 36.0);
+        self.text(&c.of, r.x + 29.0 + wide, r.y + 75.0, 22.0, false, DIM, Align::Left, left - wide - 36.0);
         for (k, s) in c.under.iter().enumerate() {
             self.text(s, r.x + 18.0, r.y + 110.0 + 29.0 * k as f64, 22.0, false, DIM, Align::Left, left - 26.0);
         }
-        if c.values.len() > 1 {
+        if shown {
             let n = c.values.len();
             let (x0, step, top) = (r.x + left, (r.w - left - 2.0) / (n - 1) as f64, c.top());
             let points = c.values.iter().enumerate().map(|(k, v)| v.filter(|_| !c.ahead(k)).map(|v| (x0 + step * k as f64, r.y + r.h - 3.0 - v / top * (r.h - 34.0)))).collect::<Vec<_>>();
