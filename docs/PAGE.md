@@ -29,6 +29,8 @@ The size is in pixels for a PNG and in cells for letters. A cell is 16 by 33 pix
 - **`labels`** stand under the marks, and an empty one is not written. **`spans`** are the longer names for whoever has the pointer.
 - **`colour`**: `purple`, `blue`, `pink`, `amber`, `green`, `red`, `grey`, or `#rrggbb`.
 
+A control character in a text or a name is a blank, a new line too.
+
 A name that is not known, or a list of the wrong length, ends with one line on standard error, no picture, and exit code 1.
 
 ## Where each mark is

@@ -168,3 +168,13 @@ fn wrong_input_is_named_in_one_line() {
         assert!(e.contains(says) && !e.contains('\n'), "{text}: {e}");
     }
 }
+
+#[test]
+fn a_text_steers_no_terminal() {
+    let odd = r"a\u001b]0;b\u0007c\u009bd";
+    let p = Page::read(&format!("{{\"title\":\"{odd}\",\"charts\":[{{\"kind\":\"bars\",\"title\":\"{odd}\",\"values\":[1],\"labels\":[\"{odd}\"]}}]}}")).unwrap();
+    let g = letters::draw(&p, 65, 47).plain();
+    assert!(g.contains("a ]0;b c d") && !g.contains(|c: char| c.is_control() && c != '\n'), "{g:?}");
+    let e = Page::read(&format!("{{\"{odd}\":1}}")).unwrap_err();
+    assert!(!e.contains(char::is_control), "{e:?}");
+}

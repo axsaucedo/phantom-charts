@@ -126,7 +126,8 @@ impl Reader<'_> {
             let Some(&c) = self.b.get(self.at) else { return self.wrong("a text has no end") };
             self.at += 1;
             match c {
-                b'"' => return String::from_utf8(out).or_else(|_| self.wrong("a text is not UTF-8")),
+                // A control character would reach the terminal with the letters, so each is a blank, as a new line is.
+                b'"' => return String::from_utf8(out).map(|s| s.replace(char::is_control, " ")).or_else(|_| self.wrong("a text is not UTF-8")),
                 b'\\' => {
                     let c = self.b.get(self.at).copied().unwrap_or(0);
                     self.at += 1;
