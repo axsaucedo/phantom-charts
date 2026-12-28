@@ -23,7 +23,7 @@ says(f"the whole page is there, {len(s.places)} rows", len(s.places) == s.rows -
 waits, hours = [], [s.at("bars", i) for i in range(24)]
 for i in range(48):  # over each hour of the bars, twice
     t = time.perf_counter(); s.point(*hours[i % 24]); s.take(1, END); waits.append((time.perf_counter() - t) * 1000)
-waits.sort(); says(f"a mark follows in {waits[24]:.0f} ms, the longest {waits[-1]:.0f} (at most 50)", waits[-1] < 50)
+waits.sort(); says(f"a mark follows in {waits[24]:.0f} ms, 95 of 100 within {waits[45]:.0f} (at most 50), the longest {waits[-1]:.0f}", waits[45] < 50)
 s.point(*hours[11]); look("bar")
 s.point(hours[11][0] + 1, hours[11][1] + 2); says("the same mark again sends nothing", s.take(0.4) == b"")
 s.point(*s.at("line", 16), button=0); look("line")

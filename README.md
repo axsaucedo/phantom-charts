@@ -21,7 +21,7 @@ Then with numbers of your own:
 echo '{"charts": [{"kind": "bars", "title": "Commits", "values": [3, 8, 5, 13]}]}' > page.json
 target/release/charts --size 65x14 < page.json             # here: a picture, or letters
 target/release/charts --live page.json                     # live. It follows the file
-target/release/charts --png page.png --size 1040x500 < page.json
+target/release/charts --png page.png --size 1040x500 --ground "#0d0718" < page.json
 ```
 
 ## What it can do
@@ -61,7 +61,7 @@ Commits an hour               darker: fixes, grey: the day before
 
 ## How it is checked
 
-- `make test` runs 11 tests in Rust and 10 checks in a terminal that is played. They hold that every bar, point and row stands where its number says, that nothing leaves its card from 40 to 169 columns, that the letters show the same peaks and numbers, that new numbers show by themselves, and that a mark follows the pointer within 50 ms. It needs Python with Pillow.
+- `make test` runs 11 tests in Rust and 10 checks in a terminal that is played. They hold that every bar, point and row stands where its number says, that nothing leaves its card from 40 to 169 columns, that the letters show the same peaks and numbers, that new numbers show by themselves, and that 95 of 100 marks follow the pointer within 50 ms. It needs Python with Pillow.
 - `make test-ph` does it inside a ph of its own, and also prints a page, scrolls it away and back, and shows a saved one with `cat`.
 - `make lint` lets no warning of clippy through.
 
