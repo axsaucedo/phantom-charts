@@ -250,6 +250,8 @@ fn list(g: &mut Grid, c: &Chart, y: usize) {
     let before = long(&|r| r.earlier.map_or(0, |e| number(e).chars().count()));
     let before = if before > 0 { before + 2 } else { 0 };
     let numbers = long(&|r| number(r.value).chars().count()) + 1;
+    // A note has what the name, a bar of one cell and the numbers leave.
+    let notes = notes.min(cols.saturating_sub(names + numbers + before + 1));
     let room = cols.saturating_sub(names + numbers + notes + before).max(1);
     let most = c.rows.iter().map(|r| r.value).fold(0.0, f64::max).max(1e-9);
     for (k, r) in c.rows.iter().enumerate() {
@@ -258,9 +260,9 @@ fn list(g: &mut Grid, c: &Chart, y: usize) {
         for x in 0..n {
             g.set(names + x, y + 1 + k, Cell { c: '▆', ink: c.colour, ground: None });
         }
-        g.right(&number(r.value), cols - notes - before, y + 1 + k, INK);
+        g.right(&number(r.value), cols.saturating_sub(notes + before), y + 1 + k, INK);
         if let Some(e) = r.earlier { g.right(&number(e), cols - notes, y + 1 + k, mix(DIM, GROUND, 0.2)) }
-        g.right(&r.note, cols, y + 1 + k, DIM);
+        if notes > 2 { g.right(&cut(&r.note, notes - 2), cols, y + 1 + k, DIM) }
     }
 }
 

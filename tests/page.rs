@@ -190,3 +190,14 @@ fn a_long_text_is_not_measured_for_each_letter() {
     assert!(d.shapes.iter().any(|s| matches!(s, Shape::Text { text, .. } if text.starts_with("xx") && text.ends_with('\u{2026}'))));
     assert!(letters.get() < 200_000, "{} letters are measured", letters.get());
 }
+
+#[test]
+fn a_long_note_leaves_the_name_and_the_number() {
+    let p = Page::read(&one(&format!("{{\"kind\":\"rows\",\"rows\":[{{\"name\":\"lamp\",\"value\":7,\"earlier\":6,\"note\":\"{}\"}}]}}", "x".repeat(200)))).unwrap();
+    for cols in [40, 65, 147] {
+        let g = letters::draw(&p, cols, 12).plain();
+        let l = g.lines().find(|l| l.starts_with("lamp")).unwrap();
+        assert!(l.contains('7') && l.contains('6') && l.ends_with("x\u{2026}"), "{cols}: {l}");
+    }
+    letters::draw(&p, 10, 3);
+}
