@@ -71,6 +71,13 @@ pub struct Drawing {
     pub cards: Vec<Option<Rect>>,
 }
 
+impl Drawing {
+    /// The mark that a pointer at this place means.
+    pub fn hit(&self, x: f64, y: f64) -> Option<usize> {
+        self.areas.iter().position(|a| x >= a.at.x && x < a.at.x + a.at.w && y >= a.at.y && y < a.at.y + a.at.h)
+    }
+}
+
 /// How wide a text is, by its size and whether it is bold. The font of the painter knows.
 pub type Measure<'a> = &'a dyn Fn(&str, f64, bool) -> f64;
 
@@ -135,6 +142,56 @@ pub fn draw(page: &Page, w: f64, h: f64, measure: Measure) -> Drawing {
         }
     }
     d.out
+}
+
+/// What comes over the picture where the pointer is: the mark lit, and a box beside it with its numbers.
+pub fn pointed(page: &Page, d: &Drawing, area: usize, w: f64, h: f64, measure: Measure) -> Vec<Shape> {
+    let Some(a) = d.areas.get(area) else { return Vec::new() };
+    let c = &page.charts[a.chart];
+    if c.kind == Kind::Number {
+        return Vec::new();
+    }
+    let mut o = Drawer { out: Drawing::default(), measure, card: a.at };
+    let light = |a: f64| Fill::One(fade([255, 255, 255, 255], a));
+    match c.kind {
+        Kind::Bars => {
+            o.fill(a.at.x, a.at.y, a.at.w, a.at.h - 42.0, 4.0, light(0.05));
+            o.out.shapes.push(Shape::Box { at: a.mark, round: (a.mark.w / 3.0).min(7.0).min(a.mark.h), foot: true, fill: light(0.22), edge: None });
+        }
+        Kind::Rows => {
+            o.fill(a.at.x, a.at.y, a.at.w, a.at.h, 8.0, light(0.05));
+            o.fill(a.mark.x, a.mark.y, a.mark.w, a.mark.h, 6.0, light(0.22));
+        }
+        _ => {
+            let foot = a.at.y + a.at.h - if c.kind == Kind::Line { 42.0 } else { 1.0 };
+            o.rule(a.mark.x, a.at.y + if c.kind == Kind::Line { 0.0 } else { 8.0 }, a.mark.x, foot, fade(c.colour, 0.5), 1.5, (0.0, 0.0));
+            if c.values[a.index].is_some() {
+                o.out.shapes.push(Shape::Dot { x: a.mark.x, y: a.mark.y, r: 11.0, colour: fade(c.colour, 0.35) });
+                o.out.shapes.push(Shape::Dot { x: a.mark.x, y: a.mark.y, r: 5.5, colour: INK });
+            }
+        }
+    }
+    let lines: Vec<(Colour, String)> = c.says(a.index).into_iter().enumerate().map(|(i, (name, v))| {
+        let n = v.map_or("not counted".to_string(), number);
+        let colour = if i == 0 { c.colour } else if name == c.target_name { TARGET } else if name == c.earlier_name { DIM } else { mix(c.colour, GROUND, 0.4) };
+        // The first is "215 commits", the others "the day before: 53". A name such as "target 150" has its number already.
+        (colour, if i == 0 { format!("{n} {}", c.unit).trim_end().to_string() } else if name.ends_with(&n) { name } else { format!("{name}: {n}") })
+    }).collect();
+    let title = c.name(a.index);
+    let wide = lines.iter().map(|l| measure(&l.1, 20.0, false) + 20.0).fold(measure(&title, 20.0, true), f64::max) + 32.0;
+    let high = 46.0 + 27.0 * lines.len() as f64;
+    // Beside the mark, on the side with room, so that it never lies on what it speaks of.
+    let (left, right) = (a.mark.x - 16.0 - wide, a.mark.x + a.mark.w + 16.0);
+    let x = if right + wide <= w - 6.0 { right } else if left >= 6.0 { left } else { (w - wide - 6.0).max(0.0) };
+    let y = if c.kind == Kind::Rows { a.at.y + a.at.h / 2.0 - high / 2.0 } else { a.mark.y - high / 2.0 }.min(h - high - 6.0).max(6.0);
+    o.out.shapes.push(Shape::Box { at: Rect { x, y, w: wide, h: high }, round: 10.0, foot: false, fill: Fill::One([0x1f, 0x14, 0x38, 0xf5]), edge: Some(Stroke { colour: fade(c.colour, 0.6), width: 1.5, dash: (0.0, 0.0) }) });
+    o.text(&title, x + 16.0, y + 9.0, 20.0, true, INK, Align::Left, 1e6);
+    for (i, (colour, s)) in lines.iter().enumerate() {
+        let y = y + 36.0 + 27.0 * i as f64;
+        o.out.shapes.push(Shape::Dot { x: x + 22.0, y: y + 13.0, r: 5.0, colour: *colour });
+        o.text(s, x + 36.0, y, 20.0, false, mix(DIM, INK, 0.7), Align::Left, 1e6);
+    }
+    o.out.shapes
 }
 
 struct Drawer<'a> {

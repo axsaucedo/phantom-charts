@@ -2,6 +2,8 @@
 use charts::{Page, json::quoted, letters};
 use std::io::{IsTerminal, Read, Write};
 #[cfg(target_os = "macos")]
+mod live;
+#[cfg(target_os = "macos")]
 mod paint;
 
 const HELP: &str = "charts < PAGE.json                                   a picture in Ghostty and in ph, letters elsewhere and into a file
@@ -9,6 +11,8 @@ charts --letters [--colour] [--size 65x47] < PAGE.json   letters, for so many co
 charts --png FILE [--size 1040x1551] < PAGE.json     a picture of so many pixels, with a clear ground, and on standard output
                                                      where each mark is, as JSON. A cell counts as 16 by 33 pixels
 charts --picture [--size 65x47] < PAGE.json          the picture for a terminal, also into a file, which cat shows
+charts --live PAGE.json                              the page in this terminal, with the numbers under the pointer.
+                                                     It changes when the file does. l is letters, q ends
 What a page can hold is in docs/PAGE.md";
 
 fn main() {
@@ -28,6 +32,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             "--letters" => mode = "letters",
             "--picture" => mode = "picture",
             "--colour" => colour = true,
+            "--live" => (mode, to) = ("live", next("a file")?.clone()),
             "--png" => (mode, to) = ("png", next("a file")?.clone()),
             "--size" => {
                 let s = next("a size as 65x47")?;
@@ -40,6 +45,12 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let mut out = std::io::stdout();
     let shows = out.is_terminal() && cfg!(target_os = "macos") && (std::env::var("TERM_PROGRAM").is_ok_and(|t| t == "ghostty") || std::env::var_os("PH_PANE").is_some());
     let mode = match mode { "" if shows => "picture", "" => "letters", m => m };
+    if mode == "live" {
+        #[cfg(target_os = "macos")]
+        return live::run(to.into());
+        #[cfg(not(target_os = "macos"))]
+        return Err("--live needs a Mac so far".into());
+    }
     let mut text = String::new();
     std::io::stdin().read_to_string(&mut text).map_err(|e| format!("standard input: {e}"))?;
     let page = Page::read(&text)?;
@@ -78,7 +89,7 @@ fn picture(page: &Page, w: usize, h: usize) -> Result<(Vec<u8>, charts::shapes::
     }
     let fonts = paint::Fonts::default();
     let d = charts::shapes::draw(page, w as f64, h as f64, &|t, s, b| fonts.wide(t, s, b));
-    let png = paint::paint(&d, &fonts, w, h, 1.0).and_then(|px| paint::png(px, w, h)).ok_or("the Mac gave no picture")?;
+    let png = paint::paint(&d.shapes, &fonts, vec![0; w * h * 4], w, h, 1.0).and_then(|px| paint::png(px, w, h)).ok_or("the Mac gave no picture")?;
     Ok((png, d))
 }
 
@@ -103,7 +114,7 @@ fn areas(page: &Page, d: &charts::shapes::Drawing, w: usize, h: usize) -> String
 }
 
 /// How the kitty protocol writes the number of a row, in its order: the first 60.
-const MARKS: [u32; 60] = [
+pub const MARKS: [u32; 60] = [
     0x305, 0x30d, 0x30e, 0x310, 0x312, 0x33d, 0x33e, 0x33f, 0x346, 0x34a, 0x34b, 0x34c, 0x350, 0x351, 0x352, 0x357, 0x35b, 0x363, 0x364, 0x365,
     0x366, 0x367, 0x368, 0x369, 0x36a, 0x36b, 0x36c, 0x36d, 0x36e, 0x36f, 0x483, 0x484, 0x485, 0x486, 0x487, 0x592, 0x593, 0x594, 0x595, 0x597,
     0x598, 0x599, 0x59c, 0x59d, 0x59e, 0x59f, 0x5a0, 0x5a1, 0x5a8, 0x5a9, 0x5ab, 0x5ac, 0x5af, 0x5c4, 0x610, 0x611, 0x612, 0x613, 0x614, 0x615,
@@ -132,7 +143,7 @@ fn printed(png: &[u8], words: &str, cols: usize, rows: usize) -> String {
     s
 }
 
-fn b64(b: &[u8]) -> String {
+pub fn b64(b: &[u8]) -> String {
     const L: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(b.len() / 3 * 4 + 4);
     for c in b.chunks(3) {
