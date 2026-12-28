@@ -1,0 +1,5 @@
+phantom-charts
+Copyright 2026 Alejandro Saucedo
+
+The crates it uses and their versions are in Cargo.lock: objc2 and its frameworks (https://github.com/madsmtm/objc2), libc and bitflags.
+Each keeps its own licence. The system font of the Mac draws the letters and is not part of this repository.

@@ -1,0 +1,73 @@
+# phantom-charts
+
+Charts for the terminal. They are painted, smooth and with real type, where the terminal shows pictures, and drawn in letters where it does not. Point at a bar and it says its numbers.
+
+![A page of charts in a terminal. The pointer goes over bars, a line and rows, and a box says the numbers of each. New numbers let the bars grow, and at the end the same page stands there in letters](docs/film.webp)
+
+## Start
+
+```sh
+git clone https://github.com/axsaucedo/phantom-charts && cd phantom-charts
+make setup    # once: fetches the crates
+make run      # the page above, live: point at it or click, l for letters, q to end
+make print    # the same page printed like a line of text, which scrolls away and comes back
+```
+
+You need [Rust](https://rustup.rs), `git`, and for the pictures a Mac with [Ghostty](https://ghostty.org).
+
+Then with numbers of your own:
+
+```sh
+echo '{"charts": [{"kind": "bars", "title": "Commits", "values": [3, 8, 5, 13]}]}' > page.json
+target/release/charts --size 65x14 < page.json             # here: a picture, or letters
+target/release/charts --live page.json                     # live. It follows the file
+target/release/charts --png page.png --size 1040x500 --ground "#0d0718" < page.json
+```
+
+## What it can do
+
+- **Kinds:** a large number with its curve, smaller numbers, bars, a line, and rows with names. On them a target, an earlier time, a darker part, hours of rest, and a value that is not finished yet.
+- **Not counted is not zero.** `null` is a gap, and 0 stands on the ground line.
+- **Letters are drawn from the numbers,** not from the picture, so labels and peaks stay readable. Into a pipe or a file you get plain ones, which a program can read too.
+- **For other programs:** `--png` writes a picture with a clear ground and prints where each bar, point and row is, as JSON. A page takes about 50 ms.
+- **For Rust:** the library `charts` gives you the shapes or the letters, and uses no other crate. Only the program does, to paint.
+
+[PAGE.md](docs/PAGE.md) describes the JSON. [day.json](examples/day.json) and [month.json](examples/month.json) can be copied. All their numbers are made up.
+
+## In letters
+
+```text
+Commits an hour               darker: fixes, grey: the day before
+                                  █96
+                                ▃ █
+                        ▂       █ █
+                        █ ▅     █ █ ▇⡀target 60
+                  ╌╌╌╌▂╌█╌█⠄╌╌╌╌█⠒█⠔█⠠╌╌╌╌╌╌
+ 50 ··················█·█⠊█⠈⡀·▄⡐█·█·█·▁·············
+                      █⠊█ █ ⠐⡠█ █ █ █ █
+                     ⠠█ █ █ ▆ █ █ █ █ █⠑⢄
+                    ▇⠂█ █ █ █ █ █ █ █ █ ▃⢁
+                  ⢀⠔█ █ █ █ █ █ █ █ █ █ █ ▂ ▆
+                 ⠠▄ █ █ █ █ █ █ █ █ █ █ █ █⠤█⢀▆⣀▁
+  0 ▂⣀▁⣀▁⣀▁⣀▁⣀▁⠤▄⠁█·█·█·█·█·█·█·█·█·█·█·█·█·█⠁█·█⠒▅⣀
+    00  02  04  06  08  10  12  14  16  18  20  22
+```
+
+## Not there yet
+
+- **Pictures need a Mac,** since its own drawing paints them. The rest should build on Linux, and nobody has tried that.
+- **Terminals:** tried in Ghostty's protocol inside ph (phactory), an IDE for agents that runs in the terminal. Ghostty by itself and kitty should work, and nobody has tried them.
+- **In ph, click or drag.** It does not pass on the pointer without a button yet. `make test-hover` says whether yours does.
+- There are no pies, no 3D and no second axis, [on purpose](adrs/charts.md).
+
+## How it is checked
+
+- `make test` runs 11 tests in Rust and 10 checks in a terminal that is played. They hold that every bar, point and row stands where its number says, that nothing leaves its card from 40 to 169 columns, that the letters show the same peaks and numbers, that new numbers show by themselves, and that 95 of 100 marks follow the pointer within 50 ms. It needs Python with Pillow.
+- `make test-ph` does it inside a ph of its own, and also prints a page, scrolls it away and back, and shows a saved one with `cat`.
+- `make lint` lets no warning of clippy through.
+
+[adrs/charts.md](adrs/charts.md) says how it is built and why, and [adrs/others.md](adrs/others.md) what others do.
+
+## Licence
+
+[Apache 2.0](LICENSE)

@@ -2,3 +2,5 @@ tmp/
 .github/worktrees/
 .DS_Store
 target/
+# Working notes of one machine
+STATUS.md

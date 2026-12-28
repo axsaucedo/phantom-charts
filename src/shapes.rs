@@ -135,7 +135,7 @@ pub fn draw(page: &Page, w: f64, h: f64, measure: Measure) -> Drawing {
         let more = blocks.get(i + 1).map_or(0.0, |b| b.liked + GAP);
         let last = i + 1 == blocks.len();
         // The rest of the columns need a block each.
-        let must = blocks.len() - i - 1 <= columns - col - 1;
+        let must = blocks.len() - i - 1 < columns - col;
         if last || (col + 1 < columns && (must || used + more / 2.0 > sum * (col + 1) as f64 / columns as f64)) {
             d.column(page, &blocks[from..=i], PAD + (cw + GAP) * col as f64, top, cw, h - top - 12.0);
             (col, from) = (col + 1, i + 1);
@@ -200,6 +200,7 @@ struct Drawer<'a> {
     card: Rect,
 }
 
+#[allow(clippy::too_many_arguments)]
 impl Drawer<'_> {
     fn column(&mut self, page: &Page, blocks: &[Block], x: f64, top: f64, w: f64, room: f64) {
         // What has no room is left out from the end, and nothing gets smaller letters.
@@ -235,7 +236,6 @@ impl Drawer<'_> {
     }
 
     /// A text, cut with three dots if it is too wide. How wide it is then.
-    #[allow(clippy::too_many_arguments)]
     fn text(&mut self, text: &str, x: f64, y: f64, size: f64, bold: bool, colour: Colour, align: Align, room: f64) -> f64 {
         let mut text = text.to_string();
         let mut wide = (self.measure)(&text, size, bold);
