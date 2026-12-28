@@ -1,0 +1,432 @@
+// Where everything of a page stands, as shapes to paint. A cell of the terminal is 16 by 33 here; a painter scales that to its own.
+use crate::*;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fill {
+    None,
+    One(Colour),
+    /// From the top of the shape to its foot.
+    Down(Colour, Colour),
+    /// From its left to its right.
+    Across(Colour, Colour),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Step {
+    Move(f64, f64),
+    Line(f64, f64),
+    Curve([f64; 6]),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stroke {
+    pub colour: Colour,
+    pub width: f64,
+    /// Drawn and left out, in turn. 0 is a whole line.
+    pub dash: (f64, f64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Align {
+    Left,
+    Centre,
+    Right,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape {
+    /// `foot`: only its upper corners are round.
+    Box { at: Rect, round: f64, foot: bool, fill: Fill, edge: Option<Stroke> },
+    /// `glow` is how far it shines, 0 not at all.
+    Path { steps: Vec<Step>, fill: Fill, edge: Option<Stroke>, glow: f64 },
+    Dot { x: f64, y: f64, r: f64, colour: Colour },
+    /// `y` is the top of the letters' line.
+    Text { text: String, x: f64, y: f64, size: f64, bold: bool, colour: Colour, align: Align },
+}
+
+/// A mark of a chart: a bar, a point, a row or a number.
+#[derive(Clone, Debug)]
+pub struct Area {
+    pub chart: usize,
+    pub index: usize,
+    /// Where the pointer finds it.
+    pub at: Rect,
+    /// The mark itself. A point has no size.
+    pub mark: Rect,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Drawing {
+    pub shapes: Vec<Shape>,
+    pub areas: Vec<Area>,
+    /// The box of each chart, None for one that found no room.
+    pub cards: Vec<Option<Rect>>,
+}
+
+/// How wide a text is, by its size and whether it is bold. The font of the painter knows.
+pub type Measure<'a> = &'a dyn Fn(&str, f64, bool) -> f64;
+
+const CARD: Colour = [0xa8, 0x70, 0xff, 0x12];
+const EDGE: Colour = [0xa8, 0x70, 0xff, 0x26];
+const GRID: Colour = [255, 255, 255, 0x12];
+const BASE: Colour = [255, 255, 255, 0x2e];
+const PAD: f64 = 16.0;
+const GAP: f64 = 14.0;
+const ROW: f64 = 37.0;
+/// The least height of a chart with axes, and what it likes.
+const LEAST: f64 = 170.0;
+const LIKED: f64 = 330.0;
+
+/// What stands in one line of a column: one chart, or two small numbers side by side.
+struct Block {
+    charts: Vec<usize>,
+    least: f64,
+    liked: f64,
+    grows: bool,
+}
+
+pub fn draw(page: &Page, w: f64, h: f64, measure: Measure) -> Drawing {
+    let mut d = Drawer { out: Drawing { cards: vec![None; page.charts.len()], ..Default::default() }, measure, card: Rect { x: 0.0, y: 0.0, w, h } };
+    let mut top = 14.0;
+    if !page.title.is_empty() || !page.note.is_empty() {
+        let end = d.text(&page.title, PAD + 4.0, 12.0, 26.0, true, INK, Align::Left, w - 2.0 * PAD - 8.0);
+        let room = w - 2.0 * PAD - 40.0 - end;
+        if measure(&page.note, 22.0, false) <= room {
+            d.text(&page.note, w - PAD - 4.0, 14.0, 22.0, false, DIM, Align::Right, room);
+        }
+        top = 56.0;
+    }
+    let mut blocks: Vec<Block> = Vec::new();
+    for (i, c) in page.charts.iter().enumerate() {
+        let (least, liked) = match c.kind {
+            Kind::Large => { let t = (118.0 + 29.0 * c.under.len() as f64).max(120.0); (t, t.max(178.0)) }
+            Kind::Number => (92.0, 92.0),
+            Kind::Line | Kind::Bars => (LEAST, LIKED),
+            Kind::Rows => { let r = |n: usize| 64.0 + ROW * n as f64; (r(c.rows.len().min(3)), r(c.rows.len())) }
+        };
+        if let Some(b) = blocks.last_mut().filter(|b| c.kind == Kind::Number && b.charts.len() == 1 && page.charts[b.charts[0]].kind == Kind::Number) {
+            b.charts.push(i);
+            continue;
+        }
+        blocks.push(Block { charts: vec![i], least, liked, grows: matches!(c.kind, Kind::Line | Kind::Bars) });
+    }
+    // Two or three columns where there is room for them, each with blocks that follow each other, as even as they get.
+    let columns = ((w / 1000.0).round() as usize).clamp(1, 3).min(blocks.len());
+    let sum: f64 = blocks.iter().map(|b| b.liked + GAP).sum();
+    let cw = (w - 2.0 * PAD - GAP * (columns - 1) as f64) / columns as f64;
+    let (mut col, mut used, mut from) = (0, 0.0, 0);
+    for i in 0..blocks.len() {
+        used += blocks[i].liked + GAP;
+        let more = blocks.get(i + 1).map_or(0.0, |b| b.liked + GAP);
+        let last = i + 1 == blocks.len();
+        // The rest of the columns need a block each.
+        let must = blocks.len() - i - 1 <= columns - col - 1;
+        if last || (col + 1 < columns && (must || used + more / 2.0 > sum * (col + 1) as f64 / columns as f64)) {
+            d.column(page, &blocks[from..=i], PAD + (cw + GAP) * col as f64, top, cw, h - top - 12.0);
+            (col, from) = (col + 1, i + 1);
+        }
+    }
+    d.out
+}
+
+struct Drawer<'a> {
+    out: Drawing,
+    measure: Measure<'a>,
+    card: Rect,
+}
+
+impl Drawer<'_> {
+    fn column(&mut self, page: &Page, blocks: &[Block], x: f64, top: f64, w: f64, room: f64) {
+        // What has no room is left out from the end, and nothing gets smaller letters.
+        let mut n = blocks.len();
+        let need = |n: usize| blocks[..n].iter().map(|b| b.least + GAP).sum::<f64>() - GAP;
+        while n > 1 && need(n) > room {
+            n -= 1;
+        }
+        let blocks = &blocks[..n];
+        // First the rows get their room, then the charts with axes share what is left.
+        let mut high: Vec<f64> = blocks.iter().map(|b| b.least).collect();
+        let mut left = (room - need(n)).max(0.0);
+        let fair = blocks.iter().filter(|b| b.grows).count() as f64 * (240.0 - LEAST);
+        for (h, b) in high.iter_mut().zip(blocks).filter(|(_, b)| !b.grows) {
+            let mut more = (b.liked - b.least).min((left - fair).max(0.0));
+            if page.charts[b.charts[0]].kind == Kind::Rows { more = (more / ROW).floor() * ROW }
+            *h += more;
+            left -= more;
+        }
+        let grow = blocks.iter().filter(|b| b.grows).count();
+        for (h, _) in high.iter_mut().zip(blocks).filter(|(_, b)| b.grows) {
+            *h += left / grow as f64;
+        }
+        let mut y = top;
+        for (b, h) in blocks.iter().zip(high) {
+            let h = h.min(room);
+            let bw = (w - GAP * (b.charts.len() - 1) as f64) / b.charts.len() as f64;
+            for (k, i) in b.charts.iter().enumerate() {
+                self.chart(&page.charts[*i], *i, Rect { x: x + (bw + GAP) * k as f64, y, w: bw, h });
+            }
+            y += h + GAP;
+        }
+    }
+
+    /// A text, cut with three dots if it is too wide. How wide it is then.
+    #[allow(clippy::too_many_arguments)]
+    fn text(&mut self, text: &str, x: f64, y: f64, size: f64, bold: bool, colour: Colour, align: Align, room: f64) -> f64 {
+        let mut text = text.to_string();
+        let mut wide = (self.measure)(&text, size, bold);
+        if wide > room {
+            while wide > room && text.pop().is_some() {
+                wide = (self.measure)(&format!("{}\u{2026}", text.trim_end()), size, bold);
+            }
+            text = if text.is_empty() { String::new() } else { format!("{}\u{2026}", text.trim_end()) };
+        }
+        if text.is_empty() {
+            return 0.0;
+        }
+        self.out.shapes.push(Shape::Text { text, x, y, size, bold, colour, align });
+        wide
+    }
+
+    fn fill(&mut self, x: f64, y: f64, w: f64, h: f64, round: f64, fill: Fill) {
+        self.out.shapes.push(Shape::Box { at: Rect { x, y, w, h }, round: round.min(w / 2.0).min(h / 2.0), foot: false, fill, edge: None });
+    }
+
+    fn rule(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, colour: Colour, width: f64, dash: (f64, f64)) {
+        self.out.shapes.push(Shape::Path { steps: vec![Step::Move(x1, y1), Step::Line(x2, y2)], fill: Fill::None, edge: Some(Stroke { colour, width, dash }), glow: 0.0 });
+    }
+
+    fn area(&mut self, chart: usize, index: usize, at: Rect, mark: Rect) {
+        self.out.areas.push(Area { chart, index, at, mark });
+    }
+
+    fn chart(&mut self, c: &Chart, i: usize, r: Rect) {
+        self.card = r;
+        self.out.cards[i] = Some(r);
+        self.out.shapes.push(Shape::Box { at: r, round: 14.0, foot: false, fill: Fill::One(CARD), edge: Some(Stroke { colour: EDGE, width: 1.0, dash: (0.0, 0.0) }) });
+        match c.kind {
+            Kind::Large => self.large(c, i, r),
+            Kind::Number => self.small(c, i, r),
+            Kind::Line | Kind::Bars => self.plot(c, i, r),
+            Kind::Rows => self.rows(c, i, r),
+        }
+    }
+
+    fn large(&mut self, c: &Chart, i: usize, r: Rect) {
+        let left = if c.values.is_empty() { r.w } else { r.w * 0.36 };
+        self.text(&c.title, r.x + 18.0, r.y + 12.0, 22.0, false, DIM, Align::Left, left - 26.0);
+        let wide = self.text(&c.value, r.x + 17.0, r.y + 32.0, 66.0, true, INK, Align::Left, r.w - 34.0);
+        self.text(&c.of, r.x + 29.0 + wide, r.y + 75.0, 22.0, false, DIM, Align::Left, left.max(r.w * 0.36) - wide - 36.0);
+        for (k, s) in c.under.iter().enumerate() {
+            self.text(s, r.x + 18.0, r.y + 110.0 + 29.0 * k as f64, 22.0, false, DIM, Align::Left, left - 26.0);
+        }
+        if c.values.len() > 1 {
+            let n = c.values.len();
+            let (x0, step, top) = (r.x + left, (r.w - left - 2.0) / (n - 1) as f64, c.top());
+            let points = c.values.iter().enumerate().map(|(k, v)| v.filter(|_| !c.ahead(k)).map(|v| (x0 + step * k as f64, r.y + r.h - 3.0 - v / top * (r.h - 34.0)))).collect::<Vec<_>>();
+            self.curve(&points, r.y + r.h - 1.0, c.colour, 2.5, 0.34, 0.0);
+            for (k, p) in points.iter().enumerate() {
+                if let Some((x, y)) = p {
+                    self.area(i, k, Rect { x: x - step / 2.0, y: r.y, w: step, h: r.h }, Rect { x: *x, y: *y, w: 0.0, h: 0.0 });
+                }
+            }
+        }
+    }
+
+    fn small(&mut self, c: &Chart, i: usize, r: Rect) {
+        self.text(&c.title, r.x + 18.0, r.y + 9.0, 22.0, false, DIM, Align::Left, r.w - 30.0);
+        let wide = self.text(&c.value, r.x + 17.0, r.y + 34.0, 40.0, true, INK, Align::Left, r.w - 34.0);
+        self.text(&c.of, r.x + 27.0 + wide, r.y + 51.0, 22.0, false, DIM, Align::Left, r.w - wide - 40.0);
+        self.area(i, 0, r, r);
+    }
+
+    /// A smooth line through all points of a run, with a soft fill down to `foot`. A gap ends a run, and a point alone is a dot.
+    fn curve(&mut self, points: &[Option<(f64, f64)>], foot: f64, colour: Colour, width: f64, cover: f64, glow: f64) {
+        for run in points.split(|p| p.is_none()) {
+            let p: Vec<(f64, f64)> = run.iter().flatten().copied().collect();
+            if p.len() == 1 {
+                self.out.shapes.push(Shape::Dot { x: p[0].0, y: p[0].1, r: width + 1.0, colour });
+            }
+            if p.len() < 2 {
+                continue;
+            }
+            let steps = smooth(&p);
+            if cover > 0.0 {
+                let mut under = steps.clone();
+                under.extend([Step::Line(p[p.len() - 1].0, foot), Step::Line(p[0].0, foot)]);
+                self.out.shapes.push(Shape::Path { steps: under, fill: Fill::Down(fade(colour, cover), fade(colour, 0.01)), edge: None, glow: 0.0 });
+            }
+            self.out.shapes.push(Shape::Path { steps, fill: Fill::None, edge: Some(Stroke { colour, width, dash: (0.0, 0.0) }), glow });
+        }
+    }
+
+    fn plot(&mut self, c: &Chart, i: usize, r: Rect) {
+        let n = c.values.len();
+        let title = self.text(&c.title, r.x + 18.0, r.y + 12.0, 22.0, true, INK, Align::Left, r.w - 36.0);
+        self.text(&c.note, r.x + r.w - 18.0, r.y + 12.0, 22.0, false, DIM, Align::Right, r.w - title - 60.0);
+        let marks = ticks(c.top(), if r.h > 260.0 { 5 } else { 3 });
+        let scale = marks.iter().map(|v| (self.measure)(&number(*v), 20.0, false)).fold(0.0, f64::max);
+        let (x0, x1, y0, y1) = (r.x + (scale + 28.0).max(62.0), r.x + r.w - 18.0, r.y + 66.0, r.y + r.h - 42.0);
+        let slot = (x1 - x0) / n as f64;
+        // Above the highest there is room for its number.
+        let top = c.top() * (y1 - y0) / (y1 - y0 - if c.kind == Kind::Bars { 28.0 } else { 8.0 }).max(1.0);
+        let (px, py) = (|k: usize| x0 + (k as f64 + 0.5) * slot, |v: f64| y1 - v / top * (y1 - y0));
+        for (a, b) in &c.rest {
+            self.fill(x0 + *a as f64 * slot, y0, (b - a) as f64 * slot, y1 - y0, 0.0, Fill::One([0, 0, 0, 0x50]));
+        }
+        for v in &marks {
+            self.rule(x0, py(*v), x1, py(*v), if *v > 0.0 { GRID } else { BASE }, 1.0, (0.0, 0.0));
+            self.text(&number(*v), x0 - 12.0, py(*v) - 13.0, 20.0, false, DIM, Align::Right, 1e6);
+        }
+        // Labels that would touch the one before are left out, all by the same rule. Empty ones are left out already.
+        let given: Vec<usize> = (0..c.labels.len()).filter(|k| !c.labels[*k].is_empty()).collect();
+        let widest = given.iter().map(|k| (self.measure)(&c.labels[*k], 20.0, false)).fold(0.0, f64::max) + 14.0;
+        let apart = given.windows(2).map(|g| g[1] - g[0]).min().unwrap_or(1) as f64 * slot;
+        let every = [1, 2, 3, 4, 6, 12].into_iter().find(|e| *e as f64 * apart >= widest).unwrap_or(24);
+        for k in given.iter().step_by(every) {
+            let half = (self.measure)(&c.labels[*k], 20.0, false) / 2.0;
+            self.text(&c.labels[*k], px(*k).clamp(r.x + 4.0 + half, r.x + r.w - 4.0 - half), y1 + 8.0, 20.0, false, DIM, Align::Centre, 1e6);
+        }
+        let earlier: Vec<_> = c.earlier.iter().enumerate().map(|(k, v)| v.map(|v| (px(k), py(v)))).collect();
+        if c.kind == Kind::Line {
+            self.curve(&earlier, y1, fade(DIM, 0.55), 2.0, 0.0, 0.0);
+            let points: Vec<_> = c.values.iter().enumerate().map(|(k, v)| v.filter(|_| !c.ahead(k)).map(|v| (px(k), py(v)))).collect();
+            self.curve(&points, y1, c.colour, 3.5, 0.42, 10.0);
+            if let Some((x, y)) = c.now.and_then(|k| points[k]) {
+                self.out.shapes.push(Shape::Dot { x, y, r: 12.0, colour: fade(c.colour, 0.35) });
+                self.out.shapes.push(Shape::Dot { x, y, r: 6.0, colour: INK });
+            }
+        } else {
+            let bw = (slot * 0.7).min(64.0);
+            let round = (bw / 3.0).min(7.0);
+            for k in 0..n {
+                let x = px(k) - bw / 2.0;
+                match c.values[k] {
+                    _ if c.ahead(k) => {}
+                    None => self.out.shapes.push(Shape::Dot { x: px(k), y: y1 - 9.0, r: 3.0, colour: GREY }),
+                    Some(v) => {
+                        // 0 stands on the ground line, and the least that is more can be seen.
+                        let bh = if v > 0.0 { (y1 - py(v)).max(2.0) } else { 0.0 };
+                        let see = if c.now == Some(k) { 0.45 } else { 1.0 };
+                        let part = c.part.get(k).copied().flatten().filter(|p| *p > 0.0);
+                        let foot = if part.is_some() || !c.part.is_empty() { 0.78 } else { 0.5 };
+                        if v > 0.0 {
+                            self.out.shapes.push(Shape::Box { at: Rect { x, y: y1 - bh, w: bw, h: bh }, round: round.min(bh), foot: true, fill: Fill::Down(fade(c.colour, 0.98 * see), fade(c.colour, foot * see)), edge: None });
+                        } else {
+                            self.fill(x, y1 - 1.0, bw, 2.0, 0.0, Fill::One(fade(c.colour, 0.8)));
+                        }
+                        if let Some(p) = part {
+                            let ph = (y1 - py(p)).max(2.0).min(bh);
+                            self.fill(x, y1 - ph, bw, ph, 0.0, Fill::One(mix(c.colour, GROUND, 0.6)));
+                            self.fill(x, y1 - ph - 2.0, bw, 2.0f64.min(bh - ph), 0.0, Fill::One(GROUND));
+                        }
+                    }
+                }
+            }
+            self.curve(&earlier, y1, fade(DIM, 0.75), 2.0, 0.0, 0.0);
+            if let Some(k) = c.highest() {
+                let v = c.values[k].unwrap_or(0.0);
+                self.text(&number(v), px(k), py(v) - 27.0, 20.0, true, INK, Align::Centre, 1e6);
+            }
+        }
+        self.target(c, slot, x0, x1, &py);
+        for k in 0..n {
+            if !c.ahead(k) {
+                let y = c.values[k].map_or(y1, &py);
+                let wide = if c.kind == Kind::Bars { (slot * 0.7).min(64.0) } else { 0.0 };
+                let mark = Rect { x: px(k) - wide / 2.0, y, w: wide, h: if c.kind == Kind::Bars { y1 - y } else { 0.0 } };
+                self.area(i, k, Rect { x: x0 + k as f64 * slot, y: y0, w: slot, h: r.y + r.h - y0 }, mark);
+            }
+        }
+    }
+
+    /// The target, a line with a step where it changes and a gap where there is none. Its word stands where the least is in its way.
+    fn target(&mut self, c: &Chart, slot: f64, x0: f64, x1: f64, py: &dyn Fn(f64) -> f64) {
+        let mut steps: Vec<Step> = Vec::new();
+        let mut was = None;
+        for (k, t) in c.target.iter().enumerate() {
+            let (a, b) = (x0 + k as f64 * slot, x0 + (k + 1) as f64 * slot);
+            if let Some(t) = t {
+                steps.push(if was.is_some() { Step::Line(a, py(*t)) } else { Step::Move(a, py(*t)) });
+                steps.push(Step::Line(b, py(*t)));
+            }
+            was = *t;
+        }
+        if steps.is_empty() {
+            return;
+        }
+        self.out.shapes.push(Shape::Path { steps, fill: Fill::None, edge: Some(Stroke { colour: TARGET, width: 2.0, dash: (8.0, 6.0) }), glow: 0.0 });
+        let wide = (self.measure)(&c.target_name, 20.0, false);
+        let slots = (((wide + 8.0) / slot).ceil() as usize).max(1);
+        let mut best: Option<(f64, f64, f64)> = None;
+        for k in 0..=c.target.len().saturating_sub(slots) {
+            let Some(t) = c.target[k] else { continue };
+            if c.target[k..(k + slots).min(c.target.len())].iter().any(|o| *o != Some(t)) {
+                continue;
+            }
+            for y in [py(t) - 28.0, py(t) + 3.0] {
+                // How far something reaches into the word's place, with one to each side since lines go on.
+                let mut cost = if y < py(t) { 0.0 } else { 0.5 };
+                for j in k.saturating_sub(1)..(k + slots + 1).min(c.values.len()) {
+                    let v = c.values[j].filter(|_| !c.ahead(j)).map(py);
+                    let e = c.earlier.get(j).copied().flatten().map(py);
+                    if v.is_some_and(|v| if c.kind == Kind::Bars { v < y + 26.0 } else { v > y - 8.0 && v < y + 34.0 }) { cost += 3.0 }
+                    if e.is_some_and(|e| e > y - 8.0 && e < y + 34.0) { cost += 1.0 }
+                }
+                if best.is_none_or(|b| cost < b.0) {
+                    best = Some((cost, x0 + k as f64 * slot + 6.0, y));
+                }
+            }
+        }
+        // No run is as long as the word: above the first step, wherever that is.
+        let (_, x, y) = best.unwrap_or_else(|| { let k = c.target.iter().position(|t| t.is_some()).unwrap_or(0); (0.0, x0 + k as f64 * slot + 6.0, py(c.target[k].unwrap_or(0.0)) - 28.0) });
+        self.text(&c.target_name, x.min(x1 - wide).max(x0), y, 20.0, false, TARGET, Align::Left, 1e6);
+    }
+
+    fn rows(&mut self, c: &Chart, i: usize, r: Rect) {
+        let title = self.text(&c.title, r.x + 18.0, r.y + 12.0, 22.0, true, INK, Align::Left, r.w - 36.0);
+        self.text(&c.note, r.x + r.w - 18.0, r.y + 12.0, 22.0, false, DIM, Align::Right, r.w - title - 60.0);
+        let wide = |s: &str, size: f64| (self.measure)(s, size, false);
+        let names = (c.rows.iter().map(|r| wide(&r.name, 22.0)).fold(0.0, f64::max) + 22.0).min(r.w * 0.36);
+        let notes = c.rows.iter().map(|r| wide(&r.note, 20.0)).fold(0.0, f64::max);
+        let notes = if notes > 0.0 { notes + 24.0 } else { 0.0 };
+        let numbers = c.rows.iter().map(|r| wide(&number(r.value), 22.0)).fold(0.0, f64::max) + 20.0;
+        let x0 = r.x + 18.0 + names;
+        let room = (r.x + r.w - 18.0 - notes - numbers - x0).max(10.0);
+        let most = c.rows.iter().flat_map(|r| [r.value, r.earlier.unwrap_or(0.0)]).fold(0.0, f64::max).max(1e-9);
+        let fit = ((r.h - 64.0) / ROW + 0.01) as usize;
+        for (k, row) in c.rows.iter().take(fit).enumerate() {
+            let y = r.y + 54.0 + ROW * k as f64;
+            self.text(&row.name, r.x + 18.0, y, 22.0, false, mix(DIM, INK, 0.45), Align::Left, names - 10.0);
+            let long = |v: f64| if v > 0.0 { (v / most * room).max(3.0) } else { 0.0 };
+            let both = c.rows.iter().any(|r| r.earlier.is_some());
+            let (top, high) = if both { (y + 3.0, 17.0) } else { (y + 5.0, 19.0) };
+            self.fill(x0, top, room, high, 6.0, Fill::One([255, 255, 255, 8]));
+            if row.value > 0.0 { self.fill(x0, top, long(row.value), high, 6.0, Fill::Across(fade(c.colour, 0.6), c.colour)) }
+            if let Some(e) = row.earlier.filter(|e| *e > 0.0) { self.fill(x0, top + high + 3.0, long(e), 5.0, 2.5, Fill::One(fade(DIM, 0.7))) }
+            self.text(&number(row.value), r.x + r.w - 18.0 - notes, y, 22.0, false, INK, Align::Right, 1e6);
+            self.text(&row.note, r.x + r.w - 18.0, y + 1.0, 20.0, false, DIM, Align::Right, 1e6);
+            self.area(i, k, Rect { x: r.x + 8.0, y: y - 3.0, w: r.w - 16.0, h: ROW }, Rect { x: x0, y: top, w: long(row.value), h: high });
+        }
+    }
+}
+
+/// A curve through every point that never swings above or below its neighbours, so it shows no value that was not there.
+fn smooth(p: &[(f64, f64)]) -> Vec<Step> {
+    let n = p.len();
+    let s: Vec<f64> = p.windows(2).map(|w| (w[1].1 - w[0].1) / (w[1].0 - w[0].0)).collect();
+    let m: Vec<f64> = (0..n).map(|i| if i == 0 { s[0] } else if i == n - 1 { s[n - 2] } else if s[i - 1] * s[i] <= 0.0 { 0.0 } else { 2.0 * s[i - 1] * s[i] / (s[i - 1] + s[i]) }).collect();
+    let mut out = vec![Step::Move(p[0].0, p[0].1)];
+    for i in 0..n - 1 {
+        let h = (p[i + 1].0 - p[i].0) / 3.0;
+        out.push(Step::Curve([p[i].0 + h, p[i].1 + m[i] * h, p[i + 1].0 - h, p[i + 1].1 - m[i + 1] * h, p[i + 1].0, p[i + 1].1]));
+    }
+    out
+}
