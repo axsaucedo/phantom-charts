@@ -1,0 +1,3 @@
+#!/bin/sh
+# The same day printed like a line of text: a picture in Ghostty and in ph, letters elsewhere and into a file.
+cd "$(dirname "$0")" && cargo build -q --release && exec target/release/charts "$@" < examples/day.json
