@@ -216,7 +216,7 @@ pub fn number(v: f64) -> String {
 pub fn ticks(most: f64, at_most: usize) -> Vec<f64> {
     let p = 10f64.powf((most / at_most as f64).log10().floor());
     let step = [1.0, 2.0, 5.0, 10.0].map(|m| m * p).into_iter().find(|s| most / s <= at_most as f64).unwrap_or(p * 10.0);
-    (0..=(most / step) as usize).map(|i| i as f64 * step).collect()
+    if step > 0.0 { (0..=(most / step) as usize).map(|i| i as f64 * step).collect() } else { vec![0.0] }  // too small to be divided
 }
 
 pub fn mix(a: Colour, b: Colour, t: f64) -> Colour {

@@ -136,7 +136,7 @@ fn letters_say_the_same() {
 
 #[test]
 fn nothing_and_zero_are_drawn_too() {
-    for values in ["[0,0,0]", "[null,null]", "[7]", "[0.001,0.002]", "[900000000000,1]"] {
+    for values in ["[0,0,0]", "[null,null]", "[7]", "[0.001,0.002]", "[900000000000,1]", "[5e-324]"] {
         for kind in ["bars", "line"] {
             let t = one(&format!("{{\"kind\":\"{kind}\",\"values\":{values}}}"));
             let (p, d) = drawn(&t, 40, 12);
