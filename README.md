@@ -34,7 +34,7 @@ target/release/charts --png page.png --size 1040x500 --ground "#0d0718" < page.j
 - **Not counted is not zero.** `null` is a gap, and 0 stands on the ground line.
 - **Letters are drawn from the numbers,** not from the picture, so labels and peaks stay readable. Into a pipe or a file you get plain ones, which a program can read too.
 - **For other programs:** `--png` writes a picture with light text on a clear ground, for a dark page or with `--ground`, and prints where each bar, point and row is, as JSON. A page takes about 50 ms.
-- **For Rust:** the library `charts` gives you the shapes or the letters, and uses no other crate. Only the program does, to paint.
+- **For Rust:** the library `charts` gives you the shapes or the letters, and its code uses no other crate. Only the program does, to paint, and on a Mac cargo builds those crates too. Put `phantom-charts = "0.1"` into your `Cargo.toml`, and begin with `charts::Page::read`.
 
 [PAGE.md](docs/PAGE.md) describes the JSON. [day.json](examples/day.json) and [month.json](examples/month.json) can be copied. All their numbers are made up.
 
