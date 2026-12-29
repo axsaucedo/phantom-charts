@@ -13,6 +13,8 @@ make run      # the page above, live: point at it or click, l for letters, q to 
 make print    # the same page printed like a line of text, which scrolls away and comes back
 ```
 
+The live page is as tall as your window, and what has no room is left out from the end.
+
 You need [Rust](https://rustup.rs), `git`, and for the pictures a Mac with [Ghostty](https://ghostty.org).
 
 Then with numbers of your own:
@@ -57,7 +59,8 @@ Commits an hour               darker: fixes, grey: the day before
 
 - **Pictures need a Mac,** since its own drawing paints them. The rest should build on Linux, and nobody has tried that.
 - **Terminals:** tried in Ghostty's protocol inside ph (phactory), an IDE for agents that runs in the terminal. Ghostty by itself and kitty should work, and nobody has tried them.
-- **In ph, click or drag.** It does not pass on the pointer without a button yet. `make test-hover` says whether yours does.
+- **In ph, click or drag.** It does not pass on the pointer without a button yet. With `ph` installed, `make test-hover` says whether yours does.
+- **In tmux the page stands in letters, and pointing does nothing.** The program asks for the place of the pointer in pixels, and got none there.
 - There are no pies, no 3D and no second axis, [on purpose](adrs/charts.md).
 
 ## How it is checked
