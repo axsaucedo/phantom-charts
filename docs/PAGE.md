@@ -3,13 +3,13 @@
 A page is JSON: a title, a note, and a list of charts from top to bottom. Two examples can be copied: [a day](../examples/day.json), and [a month](../examples/month.json) with days that were not counted and one that is not finished. All numbers in them are made up.
 
 ```sh
-charts --png day.png --size 1040x1551 < examples/day.json
-charts --letters --size 65x47 < examples/day.json
+target/release/charts --png day.png --size 1040x1551 < examples/day.json
+target/release/charts --letters --size 65x47 < examples/day.json
 ```
 
-The size is in pixels for a PNG and in cells for letters. A cell is 16 by 33 pixels. The ground of the PNG is clear, or has a colour with `--ground "#0d0718"`. A page wider than about 1,500 pixels gets two columns. What has no room is left out from the end.
+The size is in pixels for a PNG and in cells for letters. A cell is 16 by 33 pixels. The ground of the PNG is clear and the text on it light, so it needs a dark one: `--ground "#0d0718"` paints it. A page wider than about 1,500 pixels gets two columns. What has no room is left out from the end.
 
-`charts --live page.json` shows the page in the terminal with the numbers under the pointer, and follows the file: write a new one, and the picture changes.
+`target/release/charts --live page.json` shows the page in the terminal with the numbers under the pointer, and follows the file: write a new one, and the picture changes.
 
 ## The charts
 
