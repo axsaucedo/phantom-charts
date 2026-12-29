@@ -22,6 +22,13 @@ fn one(chart: &str) -> String {
 
 #[test]
 fn marks_stand_where_their_numbers_say() {
+    // The numbers at the side go up in even steps to near the highest, and are not too many.
+    for most in [0.7, 7.0, 60.0, 96.0, 800.0, 12345.0] {
+        for at_most in [3, 5] {
+            let t = charts::ticks(most, at_most);
+            assert!(t[0] == 0.0 && t.len() - 1 <= at_most && t[t.len() - 1] <= most && t[t.len() - 1] * 2.0 >= most, "{most}: {t:?}");
+        }
+    }
     for text in [DAY, MONTH] {
         for (cols, rows) in [(65, 47), (147, 47), (80, 60)] {
             let (p, d) = drawn(text, cols, rows);
@@ -140,7 +147,7 @@ fn nothing_and_zero_are_drawn_too() {
         for kind in ["bars", "line"] {
             let t = one(&format!("{{\"kind\":\"{kind}\",\"values\":{values}}}"));
             let (p, d) = drawn(&t, 40, 12);
-            assert!(!d.shapes.is_empty());
+            assert!(!d.shapes.is_empty() && d.areas.iter().all(|a| a.mark.y.is_finite()), "{kind} {values}");
             letters::draw(&p, 40, 12).coloured();
             letters::draw(&p, 10, 3).coloured();
         }
@@ -148,11 +155,20 @@ fn nothing_and_zero_are_drawn_too() {
     drawn(&one(r#"{"kind":"rows","rows":[]}"#), 40, 12);
 }
 
+// json.dumps of Python writes every letter beyond ASCII like this.
+#[test]
+fn letters_by_their_number_are_read() {
+    let p = Page::read(&one(r#"{"kind":"bars","title":"Caf\u00e9 \ud83d\udc7b","values":[1]}"#)).unwrap();
+    assert_eq!(p.charts[0].title, "Café 👻");
+}
+
 #[test]
 fn wrong_input_is_named_in_one_line() {
     for (text, says) in [
         ("", "line 1"),
         ("{\"charts\":[", "line 1"),
+        ("{\n\"charts\":[\n", "line 3"),
+        (&one(r#"{"kind":"rows","rows":[{"name":"a","value":1,"earler":2}]}"#), "\"earler\" is unknown"),
         ("[]", "the page is not an object"),
         ("{\"charts\":[]}", "no charts"),
         (&one(r#"{"kind":"pie"}"#), "chart 1: kind is \"pie\""),

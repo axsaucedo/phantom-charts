@@ -20,8 +20,25 @@ fn a_picture_and_its_marks() {
     assert_eq!(&png[..4], b"\x89PNG");
     assert_eq!((&png[16..20], &png[20..24]), (&1040u32.to_be_bytes()[..], &1551u32.to_be_bytes()[..]));
     let marks = String::from_utf8(o.stdout).unwrap();
+    // The cards are where the library puts them, in tenths of a pixel.
+    let d = charts::shapes::draw(&charts::Page::read(DAY).unwrap(), 1040.0, 1551.0, &|s, size, _| s.chars().count() as f64 * size * 0.56);
+    let (card, tenth) = (d.cards[0].as_ref().unwrap(), |v: f64| (v * 10.0).round() / 10.0);
+    assert!(marks.contains(&format!("\"charts\":[{{\"x\":{},\"y\":{},\"width\":{},\"height\":{}}}", tenth(card.x), tenth(card.y), tenth(card.w), tenth(card.h))), "{card:?}");
     assert!(charts::json::parse(&marks).is_ok());
     assert!(marks.contains(r#""label":"15:00 to 16:00","values":[{"name":"commits","value":96},{"name":"of them fixes","value":16},{"name":"target 60","value":60},{"name":"the day before","value":58}]"#));
+}
+
+// By the graphics protocol of kitty: a PNG is f=100, and only the last piece has m=0.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_terminal_gets_the_whole_picture() {
+    let s = String::from_utf8(charts(&["--picture", "--size", "65x47"], DAY).stdout).unwrap();
+    let pieces: Vec<&str> = s.split("\x1b_G").skip(1).map(|p| p.split('\x1b').next().unwrap()).collect();
+    let (last, before) = pieces.split_last().unwrap();
+    assert!(before.iter().all(|p| p.contains("m=1;")) && last.contains("m=0;"));
+    // The head of a PNG of 1040 by 1551 pixels, in base64.
+    let (keys, data) = before[0].split_once(';').unwrap();
+    assert!(keys.contains("f=100,") && data.starts_with("iVBORw0KGgoAAAANSUhEUgAABBAAAAYP"), "{keys} {}", &data[..40]);
 }
 
 #[cfg(target_os = "macos")]
