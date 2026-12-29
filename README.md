@@ -13,6 +13,8 @@ make run      # the page above, live: point at it or click, l for letters, q to 
 make print    # the same page printed like a line of text, which scrolls away and comes back
 ```
 
+`cargo install phantom-charts --locked` puts only the program, `charts`, into `~/.cargo/bin`.
+
 The live page is as tall as your window, and what has no room is left out from the end. In tmux you get letters, and no pointing.
 
 You need [Rust](https://rustup.rs), `git`, and for the pictures a Mac with [Ghostty](https://ghostty.org).

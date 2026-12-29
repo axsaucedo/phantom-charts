@@ -2,8 +2,11 @@
 name = "phantom-charts"
 version = "0.1.0"
 edition = "2024"
-publish = false
 description = "Charts for the terminal: painted where it shows pictures, in letters where it does not"
+license = "Apache-2.0"
+repository = "https://github.com/axsaucedo/phantom-charts"
+readme = "README.md"
+include = ["/src", "/Cargo.lock", "/README.md", "/LICENSE", "/NOTICE"]
 
 [lib]
 name = "charts"
