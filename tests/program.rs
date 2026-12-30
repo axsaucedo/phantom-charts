@@ -45,6 +45,8 @@ fn a_terminal_gets_the_whole_picture() {
 #[test]
 fn wrong_input_gives_one_line_and_no_picture() {
     let to = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("none.png");
+    // One that a run before this left, when it was red.
+    std::fs::remove_file(&to).ok();
     for page in ["", "{\"charts\":[{\"kind\":\"bars\"}]}"] {
         let o = charts(&["--png", to.to_str().unwrap()], page);
         assert!(!o.status.success() && o.stdout.is_empty() && !to.exists());
