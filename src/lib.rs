@@ -11,6 +11,8 @@ pub const INK: Colour = [0xf1, 0xea, 0xff, 255];
 pub const DIM: Colour = [0x8f, 0x8a, 0xa3, 255];
 pub const GREY: Colour = [0x6b, 0x5a, 0x8e, 255];
 pub const TARGET: Colour = [0x2e, 0xe6, 0xa0, 255];
+/// How strong the 3 shades of a bar with a second part are, from its top down.
+pub const SHADES: [f64; 3] = [0.32, 0.58, 1.0];
 /// The usual ground of the terminal, which letters mix with to be darker.
 pub const GROUND: Colour = [0x0d, 0x07, 0x18, 255];
 
@@ -57,6 +59,9 @@ pub struct Chart {
     /// The darker part at the foot of each bar.
     pub part: Values,
     pub part_name: String,
+    /// What stands on that part, an amount of its own. With it a bar has 3 shades, and the foot is the strongest.
+    pub second: Values,
+    pub second_name: String,
     /// Hours of rest, from and up to, not with it.
     pub rest: Vec<(usize, usize)>,
     /// The value that is not finished yet. What comes after it lies ahead.
@@ -102,7 +107,7 @@ impl Chart {
         m.only(match kind {
             Kind::Large => &["kind", "title", "colour", "unit", "values", "labels", "spans", "value", "of", "under", "now"],
             Kind::Number => &["kind", "title", "colour", "value", "of", "under"],
-            Kind::Line | Kind::Bars => &["kind", "title", "note", "colour", "unit", "values", "labels", "spans", "target", "target_name", "earlier", "earlier_name", "part", "part_name", "rest", "now"],
+            Kind::Line | Kind::Bars => &["kind", "title", "note", "colour", "unit", "values", "labels", "spans", "target", "target_name", "earlier", "earlier_name", "part", "part_name", "second", "second_name", "rest", "now"],
             Kind::Rows => &["kind", "title", "note", "colour", "unit", "rows", "earlier_name"],
         })?;
         let values = m.values("values", 0)?;
@@ -137,6 +142,18 @@ impl Chart {
         if now.is_some_and(|v| v >= n) {
             return Err(format!("{whose}: now is the place of a value, from 0, and there are {n}"));
         }
+        let (part, second) = (m.values("part", n)?, m.values("second", n)?);
+        if part.is_empty() && !second.is_empty() {
+            return Err(format!("{whose}: second stands on part, and there is no part"));
+        }
+        for (i, s) in second.iter().enumerate() {
+            let Some(s) = s else { continue };
+            let p = part[i].ok_or(format!("{whose}: second stands on part, and there is no part at place {i}, from 0"))?;
+            // A sum such as 0.1 + 0.2 is a little off.
+            if p + s > values[i].unwrap_or(0.0) * (1.0 + 1e-9) {
+                return Err(format!("{whose}: part and second are over the value at place {i}, from 0"));
+            }
+        }
         let or = |s: String, d: &str| if s.is_empty() { d.to_string() } else { s };
         Ok(Chart {
             kind,
@@ -150,8 +167,10 @@ impl Chart {
             target_name: or(m.text("target_name")?, "target"),
             earlier: m.values("earlier", n)?,
             earlier_name: or(m.text("earlier_name")?, "before"),
-            part: m.values("part", n)?,
+            part,
             part_name: m.text("part_name")?,
+            second,
+            second_name: m.text("second_name")?,
             rest,
             now,
             value: m.text("value")?,
@@ -178,6 +197,13 @@ impl Chart {
         self.now.is_some_and(|n| i > n)
     }
 
+    /// A bar with a second part, from its top down: what is left over, the second, and the foot.
+    pub fn parts(&self, i: usize) -> [f64; 3] {
+        let [v, p, s] = [&self.values, &self.part, &self.second].map(|l| l.get(i).copied().flatten().unwrap_or(0.0));
+        let left = v - p - s;
+        [if left > v * 1e-9 { left } else { 0.0 }, s, p]
+    }
+
     /// How a mark is called: "16:00 to 17:00", else its label.
     pub fn name(&self, i: usize) -> String {
         if self.kind == Kind::Rows { return self.rows[i].name.clone() }
@@ -192,6 +218,7 @@ impl Chart {
         }
         let mut out = vec![(self.unit.clone(), self.values[i])];
         out.extend(self.part.get(i).map(|v| (self.part_name.clone(), *v)));
+        out.extend(self.second.get(i).map(|v| (self.second_name.clone(), *v)));
         out.extend(self.target.get(i).copied().flatten().map(|v| (self.target_name.clone(), Some(v))));
         out.extend(self.earlier.get(i).map(|v| (self.earlier_name.clone(), *v)));
         out

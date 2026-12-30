@@ -1,9 +1,10 @@
 // What a page promises, checked on the shapes and the letters. The examples are made up.
-use charts::shapes::{Drawing, Shape, Step, draw};
+use charts::shapes::{Drawing, Fill, Rect, Shape, Step, draw};
 use charts::{Kind, Page, letters};
 
 const DAY: &str = include_str!("../examples/day.json");
 const MONTH: &str = include_str!("../examples/month.json");
+const WEEK: &str = include_str!("../examples/week.json");
 
 /// Letters about as wide as the Mac's.
 fn wide(s: &str, size: f64, _: bool) -> f64 {
@@ -29,7 +30,7 @@ fn marks_stand_where_their_numbers_say() {
             assert!(t[0] == 0.0 && t.len() - 1 <= at_most && t[t.len() - 1] <= most && t[t.len() - 1] * 2.0 >= most, "{most}: {t:?}");
         }
     }
-    for text in [DAY, MONTH] {
+    for text in [DAY, MONTH, WEEK] {
         for (cols, rows) in [(65, 47), (147, 47), (80, 60)] {
             let (p, d) = drawn(text, cols, rows);
             for (i, c) in p.charts.iter().enumerate() {
@@ -63,7 +64,7 @@ fn marks_stand_where_their_numbers_say() {
 
 #[test]
 fn nothing_leaves_its_card() {
-    for text in [DAY, MONTH] {
+    for text in [DAY, MONTH, WEEK] {
         for cols in 40..=169 {
             for rows in [20, 47, 51] {
                 let (_, d) = drawn(text, cols, rows);
@@ -119,9 +120,79 @@ fn the_target_steps_and_has_gaps() {
     assert_eq!(words, 1);
 }
 
+/// The boxes of the bar at `k`, as they are painted: how high, and in which colour.
+fn boxes(d: &Drawing, k: usize) -> Vec<(f64, charts::Colour)> {
+    let at = d.areas.iter().find(|a| a.index == k).unwrap().at;
+    let inside = |r: &Rect| r.x >= at.x && r.x + r.w <= at.x + at.w;
+    d.shapes.iter().filter_map(|s| match s { Shape::Box { at, foot: true, fill: Fill::One(c), .. } if inside(at) => Some((at.h, *c)), _ => None }).collect()
+}
+
+#[test]
+fn a_bar_has_a_second_part() {
+    let (p, d) = drawn(&one(r#"{"kind":"bars","values":[1000,1000,null,0,1000,1000],"part":[500,1000,null,0,0,998],"part_name":"foot","second":[300,0,null,0,null,1],"second_name":"next"}"#), 65, 20);
+    let (c, bar) = (&p.charts[0], |k: usize| boxes(&d, k));
+    let high = d.areas[0].mark.h;
+    let [rest, second, foot] = bar(0)[..] else { panic!("{:?}", bar(0)) };
+    for (h, part) in [(rest.0, 1.0), (second.0, 0.8), (foot.0, 0.5)] {
+        assert!((h - high * part).abs() < 0.01, "{h} is not {part} of {high}");
+    }
+    let bright = |c: charts::Colour| c[..3].iter().map(|v| *v as u32).sum::<u32>();
+    assert_eq!(foot.1, c.colour);
+    assert!(bright(foot.1) > bright(second.1) && bright(second.1) > bright(rest.1) && bright(rest.1) > bright(charts::GROUND));
+    assert_eq!(bar(1), [(high, foot.1)], "all of it is the foot");
+    assert!(bar(2).is_empty() && bar(3).is_empty(), "nothing on a day without a value, nor on one with 0");
+    assert_eq!(bar(4), [(high, rest.1)], "neither foot nor second");
+    // 1 in 1,000 is less than a pixel, and can be seen all the same.
+    assert!(bar(5).len() == 3 && bar(5).windows(2).all(|b| b[0].0 - b[1].0 > 1.99), "{:?}", bar(5));
+    let says = |k: usize| c.says(k)[1..].to_vec();
+    assert_eq!(says(0), [("foot".to_string(), Some(500.0)), ("next".to_string(), Some(300.0))]);
+    assert_eq!(says(2), [("foot".to_string(), None), ("next".to_string(), None)]);
+    let over = charts::shapes::pointed(&p, &d, 0, 1040.0, 660.0, &wide);
+    let dots: Vec<_> = over.iter().filter_map(|s| match s { Shape::Dot { colour, .. } => Some(*colour), _ => None }).collect();
+    assert_eq!(dots, [c.colour, foot.1, second.1], "the words have the shades of the bar");
+    // The bar that is not finished is paler, and its foot is still stronger than the second of the others.
+    let (_, d) = drawn(&one(r#"{"kind":"bars","values":[9,9],"part":[3,3],"second":[3,3],"now":1}"#), 65, 20);
+    let (done, now) = (boxes(&d, 0), boxes(&d, 1));
+    assert!(done.iter().zip(&now).all(|(a, b)| bright(a.1) > bright(b.1)) && bright(now[2].1) > bright(done[1].1) && bright(now[1].1) > bright(done[0].1));
+    // 0.1 and 0.2 are a little more than 0.3 for a computer.
+    let (_, d) = drawn(&one(r#"{"kind":"bars","values":[0.3],"part":[0.1],"second":[0.2]}"#), 65, 20);
+    assert_eq!(boxes(&d, 0).len(), 2, "and nothing is left over");
+}
+
+#[test]
+fn letters_show_the_second_part_without_colour() {
+    let p = Page::read(&one(r#"{"kind":"bars","values":[16,16,null,1,15.5,16],"part":[8,0,null,0,8,15.9],"second":[4,0,null,1,7,0.1]}"#)).unwrap();
+    let g = letters::draw(&p, 40, 30);
+    // From the ground line up, in the middle of each bar.
+    let bar = |k: usize| (1..=16).rev().map(|r| g.plain().lines().nth(r).unwrap().chars().nth(6 + 6 * k).unwrap_or(' ')).collect::<String>();
+    assert_eq!(bar(0), "████████▒▒▒▒░░░░");
+    assert_eq!(bar(1), "░".repeat(16));
+    assert!(!bar(2).contains(['█', '▒', '░']), "{}", bar(2));
+    assert!(bar(3).starts_with('▒') && !bar(3)[3..].contains(['█', '▒', '░']), "{}", bar(3));
+    // The top stays as fine as an eighth where the cell under it says which part it is.
+    assert_eq!(bar(4), "████████▒▒▒▒▒▒▒░");
+    assert_eq!(bar(5), "███████████████▒");
+}
+
+#[test]
+fn a_part_alone_is_painted_as_before() {
+    let (p, d) = drawn(&one(r#"{"kind":"bars","values":[10],"part":[4]}"#), 65, 20);
+    let (c, m) = (p.charts[0].colour, d.areas[0].mark);
+    let ground = m.y + m.h;
+    let seen: Vec<_> = d.shapes.iter().filter_map(|s| match s { Shape::Box { at, fill, .. } if at.x == m.x => Some((at.y, at.h, *fill)), _ => None }).collect();
+    let foot = m.h * 0.4;
+    let want = [(m.y, m.h, Fill::Down(charts::fade(c, 0.98), charts::fade(c, 0.78))), (ground - foot, foot, Fill::One(charts::mix(c, charts::GROUND, 0.6))), (ground - foot - 2.0, 2.0, Fill::One(charts::GROUND))];
+    assert_eq!(seen.len(), 3);
+    for (s, w) in seen.iter().zip(want) {
+        assert!((s.0 - w.0).abs() < 0.01 && (s.1 - w.1).abs() < 0.01 && s.2 == w.2, "{s:?} is not {w:?}");
+    }
+    let plain = letters::draw(&p, 40, 30).plain();
+    assert!(plain.contains('█') && !plain.contains(['▒', '░']));
+}
+
 #[test]
 fn letters_say_the_same() {
-    for text in [DAY, MONTH] {
+    for text in [DAY, MONTH, WEEK] {
         let p = Page::read(text).unwrap();
         for cols in 40..=169 {
             let g = letters::draw(&p, cols, 60).plain();
@@ -179,6 +250,10 @@ fn wrong_input_is_named_in_one_line() {
         (&one(r#"{"kind":"bars","values":[1],"now":1}"#), "now is the place"),
         (&one(r#"{"kind":"bars","values":[1],"rest":[[0,9]]}"#), "rest is a list"),
         (&one(r#"{"kind":"line","values":[1],"colour":"blau"}"#), "\"blau\""),
+        (&one(r#"{"kind":"bars","values":[9,9],"part":[4,6],"second":[5,4]}"#), "part and second are over the value at place 1"),
+        (&one(r#"{"kind":"bars","values":[null],"part":[1],"second":[1]}"#), "part and second are over the value at place 0"),
+        (&one(r#"{"kind":"bars","values":[9],"second":[null]}"#), "second stands on part, and there is no part"),
+        (&one(r#"{"kind":"bars","values":[9,9],"part":[4,null],"second":[5,4]}"#), "second stands on part, and there is no part at place 1"),
     ] {
         let e = Page::read(text).unwrap_err();
         assert!(e.contains(says) && !e.contains('\n'), "{text}: {e}");

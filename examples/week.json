@@ -1,0 +1,19 @@
+{
+"title": "A week",
+"note": "made up",
+"charts": [
+ {"kind": "bars",
+  "title": "Commits a day",
+  "note": "pale: side branches",
+  "unit": "commits",
+  "values": [1840, 2310, 2960, null, 640, 3280, 2750, 1120],
+  "labels": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Mon"],
+  "target": 3000,
+  "target_name": "target 3,000",
+  "part": [1210, 1480, 2100, null, 0, 2400, 1390, 310],
+  "part_name": "on main, pushed",
+  "second": [260, 0, 520, null, 90, 880, 610, 470],
+  "second_name": "on main, not pushed",
+  "now": 7}
+]
+}

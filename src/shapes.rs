@@ -173,7 +173,9 @@ pub fn pointed(page: &Page, d: &Drawing, area: usize, w: f64, h: f64, measure: M
     }
     let lines: Vec<(Colour, String)> = c.says(a.index).into_iter().enumerate().map(|(i, (name, v))| {
         let n = v.map_or("not counted".to_string(), number);
-        let colour = if i == 0 { c.colour } else if name == c.target_name { TARGET } else if name == c.earlier_name { DIM } else { mix(c.colour, GROUND, 0.4) };
+        // With a second part, the foot and the second have the shades of the bar.
+        let shade = if c.kind == Kind::Bars && !c.second.is_empty() { [2, 2, 1].get(i) } else { None };
+        let colour = if let Some(s) = shade { mix(GROUND, c.colour, SHADES[*s]) } else if i == 0 { c.colour } else if name == c.target_name { TARGET } else if name == c.earlier_name { DIM } else { mix(c.colour, GROUND, 0.4) };
         // The first is "215 commits", the others "the day before: 53". A name such as "target 150" has its number already.
         (colour, if i == 0 { format!("{n} {}", c.unit).trim_end().to_string() } else if name.ends_with(&n) { name } else { format!("{name}: {n}") })
     }).collect();
@@ -379,6 +381,19 @@ impl Drawer<'_> {
                 match c.values[k] {
                     _ if c.ahead(k) => {}
                     None => self.out.shapes.push(Shape::Dot { x: px(k), y: y1 - 9.0, r: 3.0, colour: GREY }),
+                    Some(v) if v > 0.0 && !c.second.is_empty() => {
+                        // Only a little paler, or its foot looks like the second of another bar.
+                        let see = if c.now == Some(k) { 0.8 } else { 1.0 };
+                        let all = (y1 - py(v)).max(2.0);
+                        let (mut h, mut up) = (all, v);
+                        // Each covers the foot of the one before, and the least of it that is more than 0 can be seen.
+                        for (much, shade) in c.parts(k).into_iter().zip(SHADES).filter(|p| p.0 > 0.0) {
+                            let round = if h == all { round.min(h) } else { 0.0 };
+                            self.out.shapes.push(Shape::Box { at: Rect { x, y: y1 - h, w: bw, h }, round, foot: true, fill: Fill::One(mix(GROUND, c.colour, shade * see)), edge: None });
+                            up -= much;
+                            h = (y1 - py(up)).min(h - 2.0).max(2.0);
+                        }
+                    }
                     Some(v) => {
                         // 0 stands on the ground line, and the least that is more can be seen.
                         let bh = if v > 0.0 { (y1 - py(v)).max(2.0) } else { 0.0 };
