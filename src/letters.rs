@@ -120,13 +120,17 @@ pub fn draw(page: &Page, cols: usize, rows: usize) -> Grid {
             }
             Kind::Line | Kind::Bars => {
                 // One that has no room for four rows and its labels is left out.
-                if y + 6 > rows { break }
+                if y + 6 > rows {
+                    break;
+                }
                 let high = high.min(rows - y - 2);
                 plot(&mut g, c, y, high);
                 y += high + 3;
             }
             Kind::Rows => {
-                if y + 2 > rows { break }
+                if y + 2 > rows {
+                    break;
+                }
                 list(&mut g, c, y);
                 y += c.rows.len() + 2;
             }
@@ -278,8 +282,12 @@ fn list(g: &mut Grid, c: &Chart, y: usize) {
             g.set(names + x, y + 1 + k, Cell { c: '▆', ink: c.colour, ground: None });
         }
         g.right(&number(r.value), cols.saturating_sub(notes + before), y + 1 + k, INK);
-        if let Some(e) = r.earlier { g.right(&number(e), cols - notes, y + 1 + k, mix(DIM, GROUND, 0.2)) }
-        if notes > 2 { g.right(&cut(&r.note, notes - 2), cols, y + 1 + k, DIM) }
+        if let Some(e) = r.earlier {
+            g.right(&number(e), cols - notes, y + 1 + k, mix(DIM, GROUND, 0.2))
+        }
+        if notes > 2 {
+            g.right(&cut(&r.note, notes - 2), cols, y + 1 + k, DIM)
+        }
     }
 }
 

@@ -119,10 +119,16 @@ struct Live {
 }
 
 impl Live {
-    fn wide(&self) -> usize { self.cols * self.cell.0 }
-    fn high(&self) -> usize { self.rows * self.cell.1 }
+    fn wide(&self) -> usize {
+        self.cols * self.cell.0
+    }
+    fn high(&self) -> usize {
+        self.rows * self.cell.1
+    }
     /// Pixels for one of the units that a page is laid out in.
-    fn unit(&self) -> f64 { self.cell.1 as f64 / 33.0 }
+    fn unit(&self) -> f64 {
+        self.cell.1 as f64 / 33.0
+    }
 
     fn lay(&mut self) -> Result<(), String> {
         let (w, h, u) = (self.wide(), self.high(), self.unit());
@@ -324,7 +330,9 @@ fn events(buf: &mut Vec<u8>) -> Vec<In> {
                     out.push(In::Gone);
                 } else
                 // Let go says nothing new, and the wheel has nowhere to go.
-                if let ([b, x, y], true) = (&v[..], m.ends_with('M')) && (*b as u32) & 64 == 0 {
+                if let ([b, x, y], true) = (&v[..], m.ends_with('M'))
+                    && (*b as u32) & 64 == 0
+                {
                     out.push(In::Mouse(*x, *y));
                 }
             }

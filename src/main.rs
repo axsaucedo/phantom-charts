@@ -29,7 +29,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
     while let Some(a) = args.next() {
         let mut next = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
         match a.as_str() {
-            "--help" | "-h" => { println!("{HELP}"); return Ok(()) }
+            "--help" | "-h" => {
+                println!("{HELP}");
+                return Ok(());
+            }
             "--letters" => mode = "letters",
             "--picture" => mode = "picture",
             "--colour" => colour = true,
@@ -46,7 +49,11 @@ fn run(args: Vec<String>) -> Result<(), String> {
     }
     let mut out = std::io::stdout();
     let shows = out.is_terminal() && cfg!(target_os = "macos") && (std::env::var("TERM_PROGRAM").is_ok_and(|t| t == "ghostty") || std::env::var_os("PH_PANE").is_some());
-    let mode = match mode { "" if shows => "picture", "" => "letters", m => m };
+    let mode = match mode {
+        "" if shows => "picture",
+        "" => "letters",
+        m => m,
+    };
     if mode == "live" {
         #[cfg(target_os = "macos")]
         return live::run(to.into());
@@ -105,22 +112,25 @@ fn picture(_: &Page, _: usize, _: usize, _: Option<charts::Colour>) -> Result<(V
 fn areas(page: &Page, d: &charts::shapes::Drawing, w: usize, h: usize) -> String {
     let r = |v: f64| format!("{}", (v * 10.0).round() / 10.0);
     let four = |a: &charts::shapes::Rect| format!("\"x\":{},\"y\":{},\"width\":{},\"height\":{}", r(a.x), r(a.y), r(a.w), r(a.h));
-    let all: Vec<String> = d.areas.iter().map(|a| {
-        let c = &page.charts[a.chart];
-        let says = if c.values.is_empty() && c.rows.is_empty() { Vec::new() } else { c.says(a.index) };
-        let values: Vec<String> = says.iter().map(|(n, v)| format!("{{\"name\":{},\"value\":{}}}", quoted(n), v.map_or("null".into(), |v| v.to_string()))).collect();
-        let label = if says.is_empty() { c.title.clone() } else { c.name(a.index) };
-        format!("{{\"chart\":{},\"index\":{},{},\"mark\":{{{}}},\"label\":{},\"values\":[{}]}}", a.chart, a.index, four(&a.at), four(&a.mark), quoted(&label), values.join(","))
-    }).collect();
+    let all: Vec<String> = d
+        .areas
+        .iter()
+        .map(|a| {
+            let c = &page.charts[a.chart];
+            let says = if c.values.is_empty() && c.rows.is_empty() { Vec::new() } else { c.says(a.index) };
+            let values: Vec<String> = says.iter().map(|(n, v)| format!("{{\"name\":{},\"value\":{}}}", quoted(n), v.map_or("null".into(), |v| v.to_string()))).collect();
+            let label = if says.is_empty() { c.title.clone() } else { c.name(a.index) };
+            format!("{{\"chart\":{},\"index\":{},{},\"mark\":{{{}}},\"label\":{},\"values\":[{}]}}", a.chart, a.index, four(&a.at), four(&a.mark), quoted(&label), values.join(","))
+        })
+        .collect();
     let cards: Vec<String> = d.cards.iter().map(|c| c.as_ref().map_or("null".into(), |c| format!("{{{}}}", four(c)))).collect();
     format!("{{\"width\":{w},\"height\":{h},\"charts\":[{}],\"areas\":[{}]}}\n", cards.join(","), all.join(","))
 }
 
 /// How the kitty protocol writes the number of a row, in its order: the first 60.
 pub const MARKS: [u32; 60] = [
-    0x305, 0x30d, 0x30e, 0x310, 0x312, 0x33d, 0x33e, 0x33f, 0x346, 0x34a, 0x34b, 0x34c, 0x350, 0x351, 0x352, 0x357, 0x35b, 0x363, 0x364, 0x365,
-    0x366, 0x367, 0x368, 0x369, 0x36a, 0x36b, 0x36c, 0x36d, 0x36e, 0x36f, 0x483, 0x484, 0x485, 0x486, 0x487, 0x592, 0x593, 0x594, 0x595, 0x597,
-    0x598, 0x599, 0x59c, 0x59d, 0x59e, 0x59f, 0x5a0, 0x5a1, 0x5a8, 0x5a9, 0x5ab, 0x5ac, 0x5af, 0x5c4, 0x610, 0x611, 0x612, 0x613, 0x614, 0x615,
+    0x305, 0x30d, 0x30e, 0x310, 0x312, 0x33d, 0x33e, 0x33f, 0x346, 0x34a, 0x34b, 0x34c, 0x350, 0x351, 0x352, 0x357, 0x35b, 0x363, 0x364, 0x365, 0x366, 0x367, 0x368, 0x369, 0x36a, 0x36b, 0x36c, 0x36d, 0x36e, 0x36f, 0x483, 0x484,
+    0x485, 0x486, 0x487, 0x592, 0x593, 0x594, 0x595, 0x597, 0x598, 0x599, 0x59c, 0x59d, 0x59e, 0x59f, 0x5a0, 0x5a1, 0x5a8, 0x5a9, 0x5ab, 0x5ac, 0x5af, 0x5c4, 0x610, 0x611, 0x612, 0x613, 0x614, 0x615,
 ];
 
 /// A picture that stands in the text, by characters that name it. So it scrolls as text does and stays.

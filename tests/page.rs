@@ -79,10 +79,19 @@ fn nothing_leaves_its_card() {
                     let at = match s {
                         Shape::Box { at, .. } => vec![(at.x, at.y), (at.x + at.w, at.y + at.h)],
                         Shape::Dot { x, y, .. } => vec![(*x, *y)],
-                        Shape::Path { steps, .. } => steps.iter().map(|s| match *s { Step::Move(x, y) | Step::Line(x, y) | Step::Curve([_, _, _, _, x, y]) => (x, y) }).collect(),
+                        Shape::Path { steps, .. } => steps
+                            .iter()
+                            .map(|s| match *s {
+                                Step::Move(x, y) | Step::Line(x, y) | Step::Curve([_, _, _, _, x, y]) => (x, y),
+                            })
+                            .collect(),
                         Shape::Text { text, x, y, size, bold, align, .. } => {
                             let long = wide(text, *size, *bold);
-                            let x = match align { charts::shapes::Align::Left => *x, charts::shapes::Align::Centre => x - long / 2.0, charts::shapes::Align::Right => x - long };
+                            let x = match align {
+                                charts::shapes::Align::Left => *x,
+                                charts::shapes::Align::Centre => x - long / 2.0,
+                                charts::shapes::Align::Right => x - long,
+                            };
                             vec![(x, *y), (x + long, y + size)]
                         }
                     };
@@ -114,7 +123,14 @@ fn not_counted_is_not_zero() {
 #[test]
 fn the_target_steps_and_has_gaps() {
     let (_, d) = drawn(&one(r#"{"kind":"bars","values":[1,1,1,1,1],"target":[2,2,null,3,4]}"#), 65, 15);
-    let steps = d.shapes.iter().find_map(|s| match s { Shape::Path { steps, edge: Some(e), .. } if e.dash.0 > 0.0 => Some(steps), _ => None }).unwrap();
+    let steps = d
+        .shapes
+        .iter()
+        .find_map(|s| match s {
+            Shape::Path { steps, edge: Some(e), .. } if e.dash.0 > 0.0 => Some(steps),
+            _ => None,
+        })
+        .unwrap();
     assert_eq!(steps.iter().filter(|s| matches!(s, Step::Move(..))).count(), 2);
     let words = d.shapes.iter().filter(|s| matches!(s, Shape::Text { text, .. } if text == "target")).count();
     assert_eq!(words, 1);
@@ -124,7 +140,13 @@ fn the_target_steps_and_has_gaps() {
 fn boxes(d: &Drawing, k: usize) -> Vec<(f64, charts::Colour)> {
     let at = d.areas.iter().find(|a| a.index == k).unwrap().at;
     let inside = |r: &Rect| r.x >= at.x && r.x + r.w <= at.x + at.w;
-    d.shapes.iter().filter_map(|s| match s { Shape::Box { at, foot: true, fill: Fill::One(c), .. } if inside(at) => Some((at.h, *c)), _ => None }).collect()
+    d.shapes
+        .iter()
+        .filter_map(|s| match s {
+            Shape::Box { at, foot: true, fill: Fill::One(c), .. } if inside(at) => Some((at.h, *c)),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
@@ -148,7 +170,13 @@ fn a_bar_has_a_second_part() {
     assert_eq!(says(0), [("foot".to_string(), Some(500.0)), ("next".to_string(), Some(300.0))]);
     assert_eq!(says(2), [("foot".to_string(), None), ("next".to_string(), None)]);
     let over = charts::shapes::pointed(&p, &d, 0, 1040.0, 660.0, &wide);
-    let dots: Vec<_> = over.iter().filter_map(|s| match s { Shape::Dot { colour, .. } => Some(*colour), _ => None }).collect();
+    let dots: Vec<_> = over
+        .iter()
+        .filter_map(|s| match s {
+            Shape::Dot { colour, .. } => Some(*colour),
+            _ => None,
+        })
+        .collect();
     assert_eq!(dots, [c.colour, foot.1, second.1], "the words have the shades of the bar");
     // The bar that is not finished is paler, and its foot is still stronger than the second of the others.
     let (_, d) = drawn(&one(r#"{"kind":"bars","values":[9,9],"part":[3,3],"second":[3,3],"now":1}"#), 65, 20);
@@ -164,7 +192,14 @@ fn the_number_over_the_bars_is_that_of_the_foot() {
     // The first bar is the highest, and the second has the highest foot.
     for (second, says, k) in [("", "900", 0), (r#","second":[400,100]"#, "700", 1)] {
         let (p, d) = drawn(&one(&format!(r#"{{"kind":"bars","values":[900,810],"part":[300,700]{second}}}"#)), 65, 20);
-        let bold: Vec<_> = d.shapes.iter().filter_map(|s| match s { Shape::Text { text, x, y, bold: true, .. } => Some((text.as_str(), *x, *y)), _ => None }).collect();
+        let bold: Vec<_> = d
+            .shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Text { text, x, y, bold: true, .. } => Some((text.as_str(), *x, *y)),
+                _ => None,
+            })
+            .collect();
         let m = d.areas[k].mark;
         assert_eq!(bold, [(says, m.x + m.w / 2.0, m.y - 27.0)]);
         let plain = letters::draw(&p, 65, 20).plain();
@@ -198,7 +233,14 @@ fn a_part_alone_is_painted_as_before() {
     let (p, d) = drawn(&one(r#"{"kind":"bars","values":[10],"part":[4]}"#), 65, 20);
     let (c, m) = (p.charts[0].colour, d.areas[0].mark);
     let ground = m.y + m.h;
-    let seen: Vec<_> = d.shapes.iter().filter_map(|s| match s { Shape::Box { at, fill, .. } if at.x == m.x => Some((at.y, at.h, *fill)), _ => None }).collect();
+    let seen: Vec<_> = d
+        .shapes
+        .iter()
+        .filter_map(|s| match s {
+            Shape::Box { at, fill, .. } if at.x == m.x => Some((at.y, at.h, *fill)),
+            _ => None,
+        })
+        .collect();
     let foot = m.h * 0.4;
     let want = [(m.y, m.h, Fill::Down(charts::fade(c, 0.98), charts::fade(c, 0.78))), (ground - foot, foot, Fill::One(charts::mix(c, charts::GROUND, 0.6))), (ground - foot - 2.0, 2.0, Fill::One(charts::GROUND))];
     assert_eq!(seen.len(), 3);

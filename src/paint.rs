@@ -185,7 +185,12 @@ fn filled(c: Option<&CGContext>, space: &CGColorSpace, fill: &Fill, at: &Rect) {
 }
 
 fn bounds(steps: &[Step]) -> Rect {
-    let all: Vec<(f64, f64)> = steps.iter().map(|s| match *s { Step::Move(x, y) | Step::Line(x, y) | Step::Curve([_, _, _, _, x, y]) => (x, y) }).collect();
+    let all: Vec<(f64, f64)> = steps
+        .iter()
+        .map(|s| match *s {
+            Step::Move(x, y) | Step::Line(x, y) | Step::Curve([_, _, _, _, x, y]) => (x, y),
+        })
+        .collect();
     let least = |f: fn(&(f64, f64)) -> f64| all.iter().map(f).fold(f64::MAX, f64::min);
     let most = |f: fn(&(f64, f64)) -> f64| all.iter().map(f).fold(f64::MIN, f64::max);
     let (x, y) = (least(|p| p.0), least(|p| p.1));

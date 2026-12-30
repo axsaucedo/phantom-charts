@@ -44,12 +44,36 @@ pub enum Align {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     /// `foot`: only its upper corners are round.
-    Box { at: Rect, round: f64, foot: bool, fill: Fill, edge: Option<Stroke> },
+    Box {
+        at: Rect,
+        round: f64,
+        foot: bool,
+        fill: Fill,
+        edge: Option<Stroke>,
+    },
     /// `glow` is how far it shines, 0 not at all.
-    Path { steps: Vec<Step>, fill: Fill, edge: Option<Stroke>, glow: f64 },
-    Dot { x: f64, y: f64, r: f64, colour: Colour },
+    Path {
+        steps: Vec<Step>,
+        fill: Fill,
+        edge: Option<Stroke>,
+        glow: f64,
+    },
+    Dot {
+        x: f64,
+        y: f64,
+        r: f64,
+        colour: Colour,
+    },
     /// `y` is the top of the letters' line.
-    Text { text: String, x: f64, y: f64, size: f64, bold: bool, colour: Colour, align: Align },
+    Text {
+        text: String,
+        x: f64,
+        y: f64,
+        size: f64,
+        bold: bool,
+        colour: Colour,
+        align: Align,
+    },
 }
 
 /// A mark of a chart: a bar, a point, a row or a number.
@@ -114,10 +138,16 @@ pub fn draw(page: &Page, w: f64, h: f64, measure: Measure) -> Drawing {
     let mut blocks: Vec<Block> = Vec::new();
     for (i, c) in page.charts.iter().enumerate() {
         let (least, liked) = match c.kind {
-            Kind::Large => { let t = (118.0 + 29.0 * c.under.len() as f64).max(120.0); (t, t.max(178.0)) }
+            Kind::Large => {
+                let t = (118.0 + 29.0 * c.under.len() as f64).max(120.0);
+                (t, t.max(178.0))
+            }
             Kind::Number => (92.0, 92.0),
             Kind::Line | Kind::Bars => (LEAST, LIKED),
-            Kind::Rows => { let r = |n: usize| 64.0 + ROW * n as f64; (r(c.rows.len().min(3)), r(c.rows.len())) }
+            Kind::Rows => {
+                let r = |n: usize| 64.0 + ROW * n as f64;
+                (r(c.rows.len().min(3)), r(c.rows.len()))
+            }
         };
         if let Some(b) = blocks.last_mut().filter(|b| c.kind == Kind::Number && b.charts.len() == 1 && page.charts[b.charts[0]].kind == Kind::Number) {
             b.charts.push(i);
@@ -171,20 +201,50 @@ pub fn pointed(page: &Page, d: &Drawing, area: usize, w: f64, h: f64, measure: M
             }
         }
     }
-    let lines: Vec<(Colour, String)> = c.says(a.index).into_iter().enumerate().map(|(i, (name, v))| {
-        let n = v.map_or("not counted".to_string(), number);
-        // With a second part, the foot and the second have the shades of the bar.
-        let shade = if c.kind == Kind::Bars && !c.second.is_empty() { [2, 2, 1].get(i) } else { None };
-        let colour = if let Some(s) = shade { mix(GROUND, c.colour, SHADES[*s]) } else if i == 0 { c.colour } else if name == c.target_name { TARGET } else if name == c.earlier_name { DIM } else { mix(c.colour, GROUND, 0.4) };
-        // The first is "215 commits", the others "the day before: 53". A name such as "target 150" has its number already.
-        (colour, if i == 0 { format!("{n} {}", c.unit).trim_end().to_string() } else if name.ends_with(&n) { name } else { format!("{name}: {n}") })
-    }).collect();
+    let lines: Vec<(Colour, String)> = c
+        .says(a.index)
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, v))| {
+            let n = v.map_or("not counted".to_string(), number);
+            // With a second part, the foot and the second have the shades of the bar.
+            let shade = if c.kind == Kind::Bars && !c.second.is_empty() { [2, 2, 1].get(i) } else { None };
+            let colour = if let Some(s) = shade {
+                mix(GROUND, c.colour, SHADES[*s])
+            } else if i == 0 {
+                c.colour
+            } else if name == c.target_name {
+                TARGET
+            } else if name == c.earlier_name {
+                DIM
+            } else {
+                mix(c.colour, GROUND, 0.4)
+            };
+            // The first is "215 commits", the others "the day before: 53". A name such as "target 150" has its number already.
+            (
+                colour,
+                if i == 0 {
+                    format!("{n} {}", c.unit).trim_end().to_string()
+                } else if name.ends_with(&n) {
+                    name
+                } else {
+                    format!("{name}: {n}")
+                },
+            )
+        })
+        .collect();
     let title = c.name(a.index);
     let wide = lines.iter().map(|l| measure(&l.1, 20.0, false) + 20.0).fold(measure(&title, 20.0, true), f64::max) + 32.0;
     let high = 46.0 + 27.0 * lines.len() as f64;
     // Beside the mark, on the side with room, so that it never lies on what it speaks of.
     let (left, right) = (a.mark.x - 16.0 - wide, a.mark.x + a.mark.w + 16.0);
-    let x = if right + wide <= w - 6.0 { right } else if left >= 6.0 { left } else { (w - wide - 6.0).max(0.0) };
+    let x = if right + wide <= w - 6.0 {
+        right
+    } else if left >= 6.0 {
+        left
+    } else {
+        (w - wide - 6.0).max(0.0)
+    };
     let y = if c.kind == Kind::Rows { a.at.y + a.at.h / 2.0 - high / 2.0 } else { a.mark.y - high / 2.0 }.min(h - high - 6.0).max(6.0);
     o.out.shapes.push(Shape::Box { at: Rect { x, y, w: wide, h: high }, round: 10.0, foot: false, fill: Fill::One([0x1f, 0x14, 0x38, 0xf5]), edge: Some(Stroke { colour: fade(c.colour, 0.6), width: 1.5, dash: (0.0, 0.0) }) });
     o.text(&title, x + 16.0, y + 9.0, 20.0, true, INK, Align::Left, 1e6);
@@ -218,7 +278,9 @@ impl Drawer<'_> {
         let fair = blocks.iter().filter(|b| b.grows).count() as f64 * (240.0 - LEAST);
         for (h, b) in high.iter_mut().zip(blocks).filter(|(_, b)| !b.grows) {
             let mut more = (b.liked - b.least).min((left - fair).max(0.0));
-            if page.charts[b.charts[0]].kind == Kind::Rows { more = (more / ROW).floor() * ROW }
+            if page.charts[b.charts[0]].kind == Kind::Rows {
+                more = (more / ROW).floor() * ROW
+            }
             *h += more;
             left -= more;
         }
@@ -460,8 +522,12 @@ impl Drawer<'_> {
                 for j in k.saturating_sub(1)..(k + slots + 1).min(c.values.len()) {
                     let v = c.values[j].filter(|_| !c.ahead(j)).map(py);
                     let e = c.earlier.get(j).copied().flatten().map(py);
-                    if v.is_some_and(|v| if c.kind == Kind::Bars { v < y + 26.0 } else { v > y - 8.0 && v < y + 34.0 }) { cost += 3.0 }
-                    if e.is_some_and(|e| e > y - 8.0 && e < y + 34.0) { cost += 1.0 }
+                    if v.is_some_and(|v| if c.kind == Kind::Bars { v < y + 26.0 } else { v > y - 8.0 && v < y + 34.0 }) {
+                        cost += 3.0
+                    }
+                    if e.is_some_and(|e| e > y - 8.0 && e < y + 34.0) {
+                        cost += 1.0
+                    }
                 }
                 if best.is_none_or(|b| cost < b.0) {
                     best = Some((cost, x0 + k as f64 * slot + 6.0, y));
@@ -469,7 +535,10 @@ impl Drawer<'_> {
             }
         }
         // No run is as long as the word: above the first step, wherever that is.
-        let (_, x, y) = best.unwrap_or_else(|| { let k = c.target.iter().position(|t| t.is_some()).unwrap_or(0); (0.0, x0 + k as f64 * slot + 6.0, py(c.target[k].unwrap_or(0.0)) - 28.0) });
+        let (_, x, y) = best.unwrap_or_else(|| {
+            let k = c.target.iter().position(|t| t.is_some()).unwrap_or(0);
+            (0.0, x0 + k as f64 * slot + 6.0, py(c.target[k].unwrap_or(0.0)) - 28.0)
+        });
         self.text(&c.target_name, x.min(x1 - wide).max(x0), y, 20.0, false, TARGET, Align::Left, 1e6);
     }
 
@@ -492,8 +561,12 @@ impl Drawer<'_> {
             let both = c.rows.iter().any(|r| r.earlier.is_some());
             let (top, high) = if both { (y + 3.0, 17.0) } else { (y + 5.0, 19.0) };
             self.fill(x0, top, room, high, 6.0, Fill::One([255, 255, 255, 8]));
-            if row.value > 0.0 { self.fill(x0, top, long(row.value), high, 6.0, Fill::Across(fade(c.colour, 0.6), c.colour)) }
-            if let Some(e) = row.earlier.filter(|e| *e > 0.0) { self.fill(x0, top + high + 3.0, long(e), 5.0, 2.5, Fill::One(fade(DIM, 0.7))) }
+            if row.value > 0.0 {
+                self.fill(x0, top, long(row.value), high, 6.0, Fill::Across(fade(c.colour, 0.6), c.colour))
+            }
+            if let Some(e) = row.earlier.filter(|e| *e > 0.0) {
+                self.fill(x0, top + high + 3.0, long(e), 5.0, 2.5, Fill::One(fade(DIM, 0.7)))
+            }
             self.text(&number(row.value), r.x + r.w - 18.0 - notes, y, 22.0, false, INK, Align::Right, 1e6);
             self.text(&row.note, r.x + r.w - 18.0, y + 1.0, 20.0, false, DIM, Align::Right, 1e6);
             self.area(i, k, Rect { x: r.x + 8.0, y: y - 3.0, w: r.w - 16.0, h: ROW }, Rect { x: x0, y: top, w: long(row.value), h: high });
@@ -505,7 +578,19 @@ impl Drawer<'_> {
 fn smooth(p: &[(f64, f64)]) -> Vec<Step> {
     let n = p.len();
     let s: Vec<f64> = p.windows(2).map(|w| (w[1].1 - w[0].1) / (w[1].0 - w[0].0)).collect();
-    let m: Vec<f64> = (0..n).map(|i| if i == 0 { s[0] } else if i == n - 1 { s[n - 2] } else if s[i - 1] * s[i] <= 0.0 { 0.0 } else { 2.0 * s[i - 1] * s[i] / (s[i - 1] + s[i]) }).collect();
+    let m: Vec<f64> = (0..n)
+        .map(|i| {
+            if i == 0 {
+                s[0]
+            } else if i == n - 1 {
+                s[n - 2]
+            } else if s[i - 1] * s[i] <= 0.0 {
+                0.0
+            } else {
+                2.0 * s[i - 1] * s[i] / (s[i - 1] + s[i])
+            }
+        })
+        .collect();
     let mut out = vec![Step::Move(p[0].0, p[0].1)];
     for i in 0..n - 1 {
         let h = (p[i + 1].0 - p[i].0) / 3.0;
