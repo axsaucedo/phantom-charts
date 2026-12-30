@@ -67,12 +67,16 @@ fn nothing_leaves_its_card() {
     for text in [DAY, MONTH, WEEK] {
         for cols in 40..=169 {
             for rows in [20, 47, 51] {
-                let (_, d) = drawn(text, cols, rows);
+                let (p, d) = drawn(text, cols, rows);
                 let (w, h) = (cols as f64 * 16.0, rows as f64 * 33.0);
                 let cards: Vec<_> = d.cards.iter().flatten().collect();
                 assert!(!cards.is_empty());
                 for c in &cards {
                     assert!(c.x >= 0.0 && c.y >= 0.0 && c.x + c.w <= w && c.y + c.h <= h, "a card leaves {cols}x{rows}");
+                }
+                for a in d.areas.iter().filter(|a| p.charts[a.chart].kind == Kind::Rows) {
+                    let c = d.cards[a.chart].as_ref().unwrap();
+                    assert!(a.at.x >= c.x && a.at.x + a.at.w <= c.x + c.w, "what lights up under the pointer leaves its card at {cols}x{rows}");
                 }
                 let inside = |x: f64, y: f64| y < 50.0 || cards.iter().any(|c| x >= c.x - 0.1 && x <= c.x + c.w + 0.1 && y >= c.y - 0.1 && y <= c.y + c.h + 0.1);
                 for s in &d.shapes {
@@ -134,6 +138,14 @@ fn the_target_steps_and_has_gaps() {
     assert_eq!(steps.iter().filter(|s| matches!(s, Step::Move(..))).count(), 2);
     let words = d.shapes.iter().filter(|s| matches!(s, Shape::Text { text, .. } if text == "target")).count();
     assert_eq!(words, 1);
+    // No stretch is long enough for the word, so it stands at the first one.
+    let target: Vec<String> = (0..20).map(|k| if k < 10 { "null".into() } else { (k % 2 + 1).to_string() }).collect();
+    let (_, d) = drawn(&one(&format!(r#"{{"kind":"bars","values":[{}],"target":[{}]}}"#, ["1"; 20].join(","), target.join(","))), 65, 15);
+    let x = d.shapes.iter().find_map(|s| match s {
+        Shape::Text { text, x, .. } if text == "target" => Some(*x),
+        _ => None,
+    });
+    assert_eq!(x, Some(d.areas[10].at.x + 6.0));
 }
 
 /// The boxes of the bar at `k`, as they are painted: how high, and in which colour.
@@ -352,4 +364,25 @@ fn a_long_note_leaves_the_name_and_the_number() {
         assert!(l.contains('7') && l.contains('6') && l.ends_with("x\u{2026}"), "{cols}: {l}");
     }
     letters::draw(&p, 10, 3);
+    // And beside the title of a chart it takes only what that leaves.
+    let (_, d) = drawn(&one(&format!(r#"{{"kind":"bars","title":"lamps in the harbour","note":"{}","values":[1]}}"#, "x".repeat(200))), 65, 15);
+    let ends = |first: char| {
+        d.shapes.iter().find_map(|s| match s {
+            Shape::Text { text, x, size, bold, align, .. } if text.starts_with(first) => Some(if *align == charts::shapes::Align::Right { x - wide(text, *size, *bold) } else { x + wide(text, *size, *bold) }),
+            _ => None,
+        })
+    };
+    assert!(ends('l').unwrap() < ends('x').unwrap(), "the note lies on the title");
+}
+
+// The left half of a cell is filled from below by the dots 7, 3, 2 and 1, and the right one by 8, 6, 5 and 4.
+#[test]
+fn under_a_line_each_dot_stands_on_another() {
+    let p = Page::read(&one(r#"{"kind":"line","values":[0,1,2,3,5,8,13,21,34,21,13,8,5,3,2,1]}"#)).unwrap();
+    let g = letters::draw(&p, 65, 20).plain();
+    let cells: Vec<u32> = g.chars().map(|c| c as u32).filter(|c| (0x2801..0x2900).contains(c)).map(|c| c - 0x2800).collect();
+    for (half, filled) in [(0x47, [0, 0x40, 0x44, 0x46, 0x47]), (0xb8, [0, 0x80, 0xa0, 0xb0, 0xb8])] {
+        assert!(cells.iter().all(|c| filled.contains(&(c & half))), "{g}");
+        assert!(filled[1..].iter().all(|f| cells.iter().any(|c| c & half == *f)), "each height is there");
+    }
 }

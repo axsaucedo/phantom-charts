@@ -50,6 +50,12 @@ fn wrong_input_gives_one_line_and_no_picture() {
         assert!(!o.status.success() && o.stdout.is_empty() && !to.exists());
         assert_eq!(String::from_utf8(o.stderr).unwrap().lines().count(), 1);
     }
+    // Too small in one of the two is too small.
+    for size in ["100x1551", "1040x50"] {
+        let o = charts(&["--png", to.to_str().unwrap(), "--size", size], DAY);
+        assert!(!o.status.success() && o.stdout.is_empty() && !to.exists(), "{size}");
+        assert_eq!(String::from_utf8(o.stderr).unwrap().lines().count(), 1);
+    }
 }
 
 #[test]
