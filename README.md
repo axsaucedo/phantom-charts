@@ -30,13 +30,13 @@ target/release/charts --png page.png --size 1040x500 --ground "#0d0718" < page.j
 
 ## What it can do
 
-- **Kinds:** a large number with its curve, smaller numbers, bars, a line, and rows with names. On them a target, an earlier time, a darker part, hours of rest, and a value that is not finished yet.
+- **Kinds:** a large number with its curve, smaller numbers, bars, a line, and rows with names. On them a target, an earlier time, a darker part, a second one on top of it, hours of rest, and a value that is not finished yet.
 - **Not counted is not zero.** `null` is a gap, and 0 stands on the ground line.
 - **Letters are drawn from the numbers,** not from the picture, so labels and peaks stay readable. Into a pipe or a file you get plain ones, which a program can read too.
 - **For other programs:** `--png` writes a picture with light text on a clear ground, for a dark page or with `--ground`, and prints where each bar, point and row is, as JSON. A page takes about 50 ms.
 - **For Rust:** the library `charts` gives you the shapes or the letters, and its code uses no other crate. Only the program does, to paint, and on a Mac cargo builds those crates too. Put `phantom-charts = "0.1"` into your `Cargo.toml`, and begin with `charts::Page::read`.
 
-[PAGE.md](docs/PAGE.md) describes the JSON. [day.json](examples/day.json) and [month.json](examples/month.json) can be copied. All their numbers are made up.
+[PAGE.md](docs/PAGE.md) describes the JSON. [day.json](examples/day.json), [month.json](examples/month.json) and [week.json](examples/week.json) can be copied. All their numbers are made up.
 
 ## In letters
 
@@ -66,7 +66,7 @@ Commits an hour               darker: fixes, grey: the day before
 
 ## How it is checked
 
-- `make test` runs 11 tests in Rust and 10 checks in a terminal that is played. They hold that every bar, point and row stands where its number says, that nothing leaves its card from 40 to 169 columns, that the letters show the same peaks and numbers, that new numbers show by themselves, and that 95 of 100 marks follow the pointer within 50 ms. It needs Python with Pillow.
+- `make test` runs 14 tests in Rust and 10 checks in a terminal that is played. They hold that every bar, point and row stands where its number says, that nothing leaves its card from 40 to 169 columns, that the letters show the same peaks and numbers, that new numbers show by themselves, and that 95 of 100 marks follow the pointer within 50 ms. It needs Python with Pillow.
 - `make test-ph` does it inside a ph of its own, and also prints a page, scrolls it away and back, and shows a saved one with `cat`.
 - `make lint` lets no warning of clippy through.
 

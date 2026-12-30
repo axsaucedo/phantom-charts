@@ -1,6 +1,6 @@
 # What a page can hold
 
-A page is JSON: a title, a note, and a list of charts from top to bottom. Two examples can be copied: [a day](../examples/day.json), and [a month](../examples/month.json) with days that were not counted and one that is not finished. All numbers in them are made up.
+A page is JSON: a title, a note, and a list of charts from top to bottom. Three examples can be copied: [a day](../examples/day.json), [a month](../examples/month.json) with days that were not counted and one that is not finished, and [a week](../examples/week.json) whose bars have a second part. All numbers in them are made up.
 
 ```sh
 target/release/charts --png day.png --size 1040x1551 < examples/day.json
@@ -17,7 +17,7 @@ The size is in pixels for a PNG and in cells for letters. A cell is 16 by 33 pix
 |---|---|---|
 | `large` | a large number, with its values as a small curve | `value`, `of`, `under` (a list of lines), `values`, `labels`, `spans`, `unit`, `now` |
 | `number` | a smaller number, two side by side | `value`, `of` |
-| `bars`, `line` | one mark for each value | `values`, `labels`, `spans`, `unit`, `note`, `target`, `target_name`, `earlier`, `earlier_name`, `now`, and for bars `rest`, `part`, `part_name` |
+| `bars`, `line` | one mark for each value | `values`, `labels`, `spans`, `unit`, `note`, `target`, `target_name`, `earlier`, `earlier_name`, `now`, and for bars `rest`, `part`, `part_name`, `second`, `second_name` |
 | `rows` | a bar that lies, with its name and number | `rows` (each `name`, `value`, `earlier`, `note`), `unit`, `note`, `earlier_name` |
 
 - **`values`**: `null` was not counted, and is a gap in a line and a small grey dot under bars. 0 stands on the ground line.
@@ -26,6 +26,7 @@ The size is in pixels for a PNG and in cells for letters. A cell is 16 by 33 pix
 - **`earlier`**: the same span before, as a thin grey line. In rows it is a thin grey bar.
 - **`rest`**: `[[2, 6]]` is darker from the third value to the sixth.
 - **`part`**: the darker foot of a bar, such as the fixes among the commits.
+- **`second`** stands on `part`, and is an amount of its own, not a sum: with `part` 5 and `second` 3, a bar of 10 has 2 left over. The bar then has 3 shades, the foot the strongest and what is left over the palest, and in letters `█`, `▒` and `░`. The box at the pointer names `part` and `second`. What is left over has no name there, so say in `note` what it is. More than the value together, or `second` without `part`, is an error.
 - **`labels`** stand under the marks, and an empty one is not written. **`spans`** are the longer names for whoever has the pointer.
 - **`colour`**: `purple`, `blue`, `pink`, `amber`, `green`, `red`, `grey`, or `#rrggbb`.
 
