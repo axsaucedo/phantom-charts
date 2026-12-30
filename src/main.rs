@@ -44,6 +44,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 let two = s.split_once('x').and_then(|(w, h)| Some((w.parse::<usize>().ok()?, h.parse::<usize>().ok()?)));
                 size = Some(two.filter(|(w, h)| (1..=20000).contains(w) && (1..=20000).contains(h)).ok_or(format!("\"{s}\" is not a size as 65x47"))?);
             }
+            f if !f.starts_with('-') => return Err(format!("a page comes on standard input: charts < {f}, or live: charts --live {f}")),
             _ => return Err(format!("\"{a}\" is unknown, see charts --help")),
         }
     }
@@ -59,6 +60,9 @@ fn run(args: Vec<String>) -> Result<(), String> {
         return live::run(to.into());
         #[cfg(not(target_os = "macos"))]
         return Err("--live needs a Mac so far".into());
+    }
+    if std::io::stdin().is_terminal() {
+        return Err("a page comes on standard input: charts < PAGE.json, see charts --help".into());
     }
     let mut text = String::new();
     std::io::stdin().read_to_string(&mut text).map_err(|e| format!("standard input: {e}"))?;
