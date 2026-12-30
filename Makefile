@@ -10,7 +10,8 @@ help:
 	@echo "make test     all checks that need no window. live.py needs Pillow"
 	@echo "make test-ph  the same inside ph, which must be installed"
 	@echo "make test-hover  whether that ph passes the pointer on. PH_BIN=/path/to/ph for another"
-	@echo "make lint     clippy, and no warning is let through"
+	@echo "make test-all  all of these and lint, the timed ones last and alone. For a merge"
+	@echo "make lint     clippy and the format, and no warning is let through"
 	@echo "make film     draws the film of the README anew. It needs Pillow"
 	@echo "make clean    removes what was built"
 
@@ -38,8 +39,38 @@ test-ph: build
 test-hover: build
 	@python3 tests/hover_in_ph.py
 
+# Everything that the project has. Each file in tests/ is run here or stands in OTHERS, and one that is in neither makes it fail.
+#   ph.py, screen.py  play the terminal for the others and check nothing themselves
+# cargo test finds the Rust ones itself. The 3 in Python measure time or the processor, so each has the Mac for itself.
+# make film isn't in it, since it writes docs/film.webp anew.
+JOBS := 4
+SIDE := files lint rust
+TIMED := live in_ph hover_in_ph
+OTHERS := ph.py screen.py
+RESULTS := $(CURDIR)/tmp/test-all
+RUN_files = for f in $$(ls tests | grep -v -e __pycache__ -e "\.rs$$"); do case " $(OTHERS) $(TIMED:%=%.py) " in *" $$f "*) ;; *) echo "FAIL tests/$$f is no part of make test-all and has no reason"; exit 1;; esac; done
+RUN_lint = $(MAKE) lint
+RUN_rust = cargo test --release --locked
+
+# python3 may be a script that looks up its version at each start, as with pyenv, so the real one is looked up once.
+.PHONY: test-all
+test-all: build
+	@py=$$(python3 -c 'import sys; print(sys.executable)'); rm -rf "$(RESULTS)"; mkdir -p "$(RESULTS)"; \
+	$(if $(SIDE),$(MAKE) -s -j $(JOBS) PY="$$py" $(SIDE:%=part-%);) $(if $(TIMED),$(MAKE) -s -j 1 PY="$$py" $(TIMED:%=part-%);) \
+	good=0 bad=0 none=0 worst=0; \
+	for p in $(SIDE) $(TIMED); do code=$$(cat "$(RESULTS)/$$p.code" 2>/dev/null); \
+	  case $$code in 0) good=$$((good + 1));; "") none=$$((none + 1)); echo "$$p did not run";; *) bad=$$((bad + 1)); [ $$code -gt $$worst ] && worst=$$code;; esac; done; \
+	[ $$none = 0 ] || [ $$worst != 0 ] || worst=1; \
+	count() { cat "$(RESULTS)"/*.log | grep -cE "$$1"; }; \
+	echo "test-all: $$good parts passed, $$bad failed, $$none did not run. $$(count '^ok |^test .*\.\.\. ok$$') checks are ok, $$(count '^FAIL |^test .*\.\.\. FAILED$$') wrong, $$(count '^test .*\.\.\. ignored') left out"; exit $$worst
+
+# One part, which is the file of its name in tests/ if nothing else is said above. What it says goes into a file, and all of it is shown if it fails.
+part-%:
+	@( $(or $(RUN_$*),"$(PY)" tests/$*.py) ) > "$(RESULTS)/$*.log" 2>&1; code=$$?; [ $$code = 0 ] && echo "passed  $*" || { echo "FAILED  $*, with $$code:"; cat "$(RESULTS)/$*.log"; }; echo $$code > "$(RESULTS)/$*.code"
+
 lint:
 	@cargo clippy --release --locked --all-targets -- -D warnings
+	@cargo fmt --check
 
 film: build
 	@python3 docs/film.py
