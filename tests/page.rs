@@ -161,8 +161,8 @@ fn a_bar_has_a_second_part() {
 
 #[test]
 fn letters_show_the_second_part_without_colour() {
-    let p = Page::read(&one(r#"{"kind":"bars","values":[16,16,null,1,15.5,16],"part":[8,0,null,0,8,15.9],"second":[4,0,null,1,7,0.1]}"#)).unwrap();
-    let g = letters::draw(&p, 40, 30);
+    let p = Page::read(&one(r#"{"kind":"bars","values":[16,16,null,1,15.5,16,3],"part":[8,0,null,0,8,15.8,0.3],"second":[4,0,null,1,7,0.1,0.9]}"#)).unwrap();
+    let g = letters::draw(&p, 46, 30);
     // From the ground line up, in the middle of each bar.
     let bar = |k: usize| (1..=16).rev().map(|r| g.plain().lines().nth(r).unwrap().chars().nth(6 + 6 * k).unwrap_or(' ')).collect::<String>();
     assert_eq!(bar(0), "████████▒▒▒▒░░░░");
@@ -171,7 +171,13 @@ fn letters_show_the_second_part_without_colour() {
     assert!(bar(3).starts_with('▒') && !bar(3)[3..].contains(['█', '▒', '░']), "{}", bar(3));
     // The top stays as fine as an eighth where the cell under it says which part it is.
     assert_eq!(bar(4), "████████▒▒▒▒▒▒▒░");
-    assert_eq!(bar(5), "███████████████▒");
+    // A little on top doesn't make the foot lower, and a second that is larger than the foot isn't hidden by it.
+    assert_eq!(bar(5), "█".repeat(16));
+    assert!(bar(6).starts_with("▒░░"), "{}", bar(6));
+    // Nor does a little on top make a bar as high as a larger one.
+    let p = Page::read(&one(r#"{"kind":"bars","values":[16,14.1],"part":[16,14],"second":[0,0.04]}"#)).unwrap();
+    let top = letters::draw(&p, 40, 30).rows[2][30];
+    assert!(top.c == '▁' && top.ink == charts::mix(charts::GROUND, p.charts[0].colour, charts::SHADES[0]), "{top:?}");
 }
 
 #[test]

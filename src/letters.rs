@@ -176,18 +176,15 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
                 _ if c.ahead(k) => {}
                 Some(v) if v > 0.0 && !c.second.is_empty() => {
                     let ink = if c.now == Some(k) { mix(c.colour, GROUND, 0.2) } else { c.colour };
-                    // Whose each cell is, from the ground line up. A part that is more than 0 has one, if there are enough.
-                    let e = eighths(v);
-                    let mut whose = vec![2; e.div_ceil(8)];
-                    let (mut h, mut up) = (whose.len(), v);
-                    for (i, much) in c.parts(k).into_iter().enumerate().filter(|p| p.1 > 0.0) {
-                        whose[..h].fill(i);
-                        up -= much;
-                        h = ((up / top * high as f64).round() as usize).min(h - 1).max(1);
-                    }
+                    // Each cell, from the ground line up, is of the part that fills the most of it.
+                    let (e, [_, second, foot], one) = (eighths(v), c.parts(k), top / high as f64);
+                    let ends = [(foot + second, v), (foot, foot + second), (0.0, foot)];
+                    let fills = |r: usize, i: usize| ends[i].1.min((r + 1) as f64 * one) - ends[i].0.max(r as f64 * one);
+                    let whose: Vec<usize> = (0..e.div_ceil(8)).map(|r| (0..3).max_by(|a, b| fills(r, *a).total_cmp(&fills(r, *b))).unwrap_or(2)).collect();
                     for (r, i) in whose.iter().enumerate() {
-                        // The top is as fine as an eighth, where the cell under it says which part it is.
-                        let fine = e < (r + 1) * 8 && (*i == 2 || r > 0 && whose[r - 1] == *i);
+                        // The top is as fine as an eighth, where the cell under it says which part it is. Under half a cell it
+                        // always is, or the bar would look higher than a larger one.
+                        let fine = e < (r + 1) * 8 && (*i == 2 || e < r * 8 + 4 || r > 0 && whose[r - 1] == *i);
                         let cell = if fine { Cell { c: DOWN[e - r * 8], ink: mix(GROUND, ink, SHADES[*i]), ground: None } } else { Cell { c: ['░', '▒', '█'][*i], ink, ground: None } };
                         for b in 0..bw {
                             g.set(x + b, y + high - r, cell);
