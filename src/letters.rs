@@ -213,7 +213,7 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
             }
         }
         if let Some(k) = c.highest() {
-            let s = number(c.values[k].unwrap_or(0.0));
+            let s = number(c.counts()[k].unwrap_or(0.0));
             let r = row_of(c.values[k].unwrap_or(0.0));
             let at = col_of(k) + bw;
             let long = s.chars().count();

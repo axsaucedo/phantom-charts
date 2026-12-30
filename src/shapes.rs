@@ -416,7 +416,7 @@ impl Drawer<'_> {
             self.curve(&earlier, y1, fade(DIM, 0.75), 2.0, 0.0, 0.0);
             if let Some(k) = c.highest() {
                 let v = c.values[k].unwrap_or(0.0);
-                self.text(&number(v), px(k), py(v) - 27.0, 20.0, true, INK, Align::Centre, 1e6);
+                self.text(&number(c.counts()[k].unwrap_or(0.0)), px(k), py(v) - 27.0, 20.0, true, INK, Align::Centre, 1e6);
             }
         }
         self.target(c, slot, x0, x1, &py);

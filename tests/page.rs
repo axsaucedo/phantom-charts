@@ -160,6 +160,19 @@ fn a_bar_has_a_second_part() {
 }
 
 #[test]
+fn the_number_over_the_bars_is_that_of_the_foot() {
+    // The first bar is the highest, and the second has the highest foot.
+    for (second, says, k) in [("", "900", 0), (r#","second":[400,100]"#, "700", 1)] {
+        let (p, d) = drawn(&one(&format!(r#"{{"kind":"bars","values":[900,810],"part":[300,700]{second}}}"#)), 65, 20);
+        let bold: Vec<_> = d.shapes.iter().filter_map(|s| match s { Shape::Text { text, x, y, bold: true, .. } => Some((text.as_str(), *x, *y)), _ => None }).collect();
+        let m = d.areas[k].mark;
+        assert_eq!(bold, [(says, m.x + m.w / 2.0, m.y - 27.0)]);
+        let plain = letters::draw(&p, 65, 20).plain();
+        assert!(plain.contains(says) && !plain.contains(if k == 0 { "700" } else { "900" }), "{plain}");
+    }
+}
+
+#[test]
 fn letters_show_the_second_part_without_colour() {
     let p = Page::read(&one(r#"{"kind":"bars","values":[16,16,null,1,15.5,16,3],"part":[8,0,null,0,8,15.8,0.3],"second":[4,0,null,1,7,0.1,0.9]}"#)).unwrap();
     let g = letters::draw(&p, 46, 30);
@@ -206,7 +219,7 @@ fn letters_say_the_same() {
             for c in &p.charts {
                 assert!(g.contains(&c.title) && g.contains(&c.value), "{} at {cols}", c.title);
                 if c.kind == Kind::Bars {
-                    let most = charts::number(c.values[c.highest().unwrap()].unwrap());
+                    let most = charts::number(if c.second.is_empty() { &c.values } else { &c.part }[c.highest().unwrap()].unwrap());
                     assert!(g.contains(&most), "the highest, {most}, at {cols}:\n{g}");
                 }
                 for r in c.rows.iter().filter(|r| r.name.len() < 12) {

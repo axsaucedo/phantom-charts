@@ -187,9 +187,15 @@ impl Chart {
         if all > 0.0 { all } else { 1.0 }
     }
 
-    /// The place of the highest value, the first of them. None if all are 0 or none.
+    /// What the number over the highest bar speaks of: the values, or with a second part the foot, since that is what counts.
+    pub fn counts(&self) -> &Values {
+        if self.second.is_empty() { &self.values } else { &self.part }
+    }
+
+    /// The place of the highest of what counts, the first of them. None if all are 0 or none.
     pub fn highest(&self) -> Option<usize> {
-        (0..self.values.len()).filter(|i| self.values[*i].is_some_and(|v| v > 0.0)).fold(None, |b: Option<usize>, i| if b.is_some_and(|b| self.values[b] >= self.values[i]) { b } else { Some(i) })
+        let l = self.counts();
+        (0..l.len()).filter(|i| l[*i].is_some_and(|v| v > 0.0)).fold(None, |b: Option<usize>, i| if b.is_some_and(|b| l[b] >= l[i]) { b } else { Some(i) })
     }
 
     /// Lies after the value that is not finished yet.

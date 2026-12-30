@@ -26,7 +26,7 @@ The size is in pixels for a PNG and in cells for letters. A cell is 16 by 33 pix
 - **`earlier`**: the same span before, as a thin grey line. In rows it is a thin grey bar.
 - **`rest`**: `[[2, 6]]` is darker from the third value to the sixth.
 - **`part`**: the darker foot of a bar, such as the fixes among the commits.
-- **`second`** stands on `part`, and is an amount of its own, not a sum: with `part` 5 and `second` 3, a bar of 10 has 2 left over. The bar then has 3 shades, the foot the strongest and what is left over the palest, and in letters `█`, `▒` and `░`. The box at the pointer names `part` and `second`. What is left over has no name there, so say in `note` what it is. More than the value together, or `second` without `part`, is an error.
+- **`second`** stands on `part`, and is an amount of its own, not a sum: with `part` 5 and `second` 3, a bar of 10 has 2 left over. The bar then has 3 shades, the foot the strongest and what is left over the palest, and in letters `█`, `▒` and `░`. The number over the bars is then that of the highest foot, and stands over its bar. The box at the pointer names `part` and `second`. What is left over has no name there, so say in `note` what it is. More than the value together, or `second` without `part`, is an error.
 - **`labels`** stand under the marks, and an empty one is not written. **`spans`** are the longer names for whoever has the pointer.
 - **`colour`**: `purple`, `blue`, `pink`, `amber`, `green`, `red`, `grey`, or `#rrggbb`.
 
