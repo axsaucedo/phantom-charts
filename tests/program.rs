@@ -56,6 +56,12 @@ fn wrong_input_gives_one_line_and_no_picture() {
         assert!(!o.status.success() && o.stdout.is_empty() && !to.exists(), "{size}");
         assert_eq!(String::from_utf8(o.stderr).unwrap().lines().count(), 1);
     }
+    // A page that is named and not given, as one tries it first, and an option that is not there.
+    for (word, says) in [("page.json", "charts: a page comes on standard input: charts < page.json, or live: charts --live page.json\n"), ("--pgn", "charts: \"--pgn\" is unknown, see charts --help\n")] {
+        let o = charts(&[word], DAY);
+        assert!(!o.status.success() && o.stdout.is_empty(), "{word}");
+        assert_eq!(String::from_utf8(o.stderr).unwrap(), says);
+    }
 }
 
 #[test]
