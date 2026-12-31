@@ -11,6 +11,8 @@ pub struct Cell {
 
 const EMPTY: Cell = Cell { c: ' ', ink: DIM, ground: None };
 const FAINT: Colour = [0x3a, 0x30, 0x50, 255];
+/// What tells several bars apart without colour.
+const FILLED: [char; 7] = ['█', '▒', '░', '▓', '▚', '╳', '┃'];
 const DOWN: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
 pub struct Grid {
@@ -119,11 +121,12 @@ pub fn draw(page: &Page, cols: usize, rows: usize) -> Grid {
                 i += k - 1;
             }
             Kind::Line | Kind::Bars => {
-                // One that has no room for four rows and its labels is left out.
-                if y + 6 > rows {
+                // One that has no room for four rows and its labels is left out. Several need a row for each name.
+                let least = c.series.len().max(4);
+                if y + least + 2 > rows {
                     break;
                 }
-                let high = high.min(rows - y - 2);
+                let high = high.max(least).min(rows - y - 2);
                 plot(&mut g, c, y, high);
                 y += high + 3;
             }
@@ -148,7 +151,10 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
     }
     let marks = ticks(top, 3);
     let x0 = marks.iter().map(|v| number(*v).chars().count()).max().unwrap_or(1).max(3) + 1;
-    let room = cols.saturating_sub(x0).max(1);
+    // The names of several stand at the right.
+    let called = |i: usize| if c.kind == Kind::Bars { format!("{} {}", FILLED[i], c.series[i].name) } else { c.called(&c.series[i]) };
+    let names = (0..c.series.len()).map(|i| called(i).chars().count() + 1).max().unwrap_or(0).min(cols * 2 / 5);
+    let room = cols.saturating_sub(x0 + names).max(1);
     // Bars are all as wide as each other, so what is left stays free at the right. Thin ones spread over the whole.
     let slot = (room / n).max(1);
     let w = if c.kind == Kind::Bars && slot > 1 { slot * n } else { room };
@@ -161,39 +167,62 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
         }
         g.right(&number(*v), x0 - 1, row_of(*v), DIM);
     }
-    if c.kind == Kind::Line {
-        dots(g, &c.earlier, x0, y + 1, w, high, top, mix(DIM, GROUND, 0.3));
+    // Side by side, each bar needs a column and each place a free one. Without that room their numbers are lines.
+    let side = c.kind == Kind::Bars && !c.stacked && slot > c.series.len();
+    if !c.series.is_empty() {
+        let mut want = Vec::new();
+        for (i, s) in c.series.iter().enumerate() {
+            if c.kind == Kind::Line || !side && !c.stacked {
+                let v: Values = s.values.iter().enumerate().map(|(k, v)| v.filter(|_| !c.ahead(k))).collect();
+                dots(g, &v, x0, y + 1, w, high, top, s.colour, true);
+                want.push(c.last(s).map_or(y + high, |(_, v)| row_of(v)) as f64);
+            } else {
+                want.push((y + 1 + if c.stacked { c.series.len() - 1 - i } else { i }) as f64);
+            }
+        }
+        for (i, r) in spread(&want, 1.0, (y + 1) as f64, (y + high) as f64).into_iter().enumerate() {
+            g.put(&cut(&called(i), names.saturating_sub(1)), cols + 1 - names, r.round() as usize, c.series[i].colour);
+        }
+        if side || c.stacked {
+            let (bw, one) = (if side { (slot - 1) / c.series.len() } else { (slot - 1).max(1) }, top / high as f64);
+            for k in (0..n.min(room)).filter(|k| !c.ahead(*k)) {
+                let ink = |s: &Series| if c.now == Some(k) { mix(s.colour, GROUND, 0.35) } else { s.colour };
+                let part = |i: usize| (c.series[i].values[k].unwrap_or(0.0), FILLED[i], ink(&c.series[i]), ink(&c.series[i]));
+                let bars: Vec<(Option<f64>, Vec<Part>)> = if side { (0..c.series.len()).map(|i| (c.series[i].values[k], vec![part(i)])).collect() } else { vec![(c.values[k], (0..c.series.len()).map(part).collect())] };
+                for (i, (v, parts)) in bars.iter().enumerate() {
+                    let x = bar(k) + i * bw;
+                    match v {
+                        None => g.set(x + (bw - 1) / 2, y + high, Cell { c: '·', ink: GREY, ground: None }),
+                        Some(v) if *v > 0.0 => stack(g, x, bw, y + high, one, parts),
+                        Some(_) => g.put(&"▁".repeat(bw), x, y + high, mix(parts[0].2, GROUND, 0.5)),
+                    }
+                }
+            }
+        }
+    }
+    let alone = c.series.is_empty();
+    if alone && c.kind == Kind::Line {
+        dots(g, &c.earlier, x0, y + 1, w, high, top, mix(DIM, GROUND, 0.3), false);
         area(g, c, &c.values, x0, y + 1, w, high, top, c.colour);
         for (k, v) in c.values.iter().enumerate() {
             if v.is_none() && !c.ahead(k) {
                 g.set(col_of(k), y + high, Cell { c: '·', ink: GREY, ground: None });
             }
         }
-    } else {
+    } else if alone {
         let bw = if slot > 1 { slot - 1 } else { 1 };
         let dark = mix(c.colour, GROUND, 0.6);
         let eighths = |v: f64| if v > 0.0 { ((v / top * (high * 8) as f64).round() as usize).max(1) } else { 0 };
-        dots(g, &c.earlier, x0, y + 1, w, high, top, mix(DIM, GROUND, 0.3));
+        dots(g, &c.earlier, x0, y + 1, w, high, top, mix(DIM, GROUND, 0.3), false);
         for k in 0..n.min(room) {
             let x = bar(k);
             match c.values[k] {
                 _ if c.ahead(k) => {}
                 Some(v) if v > 0.0 && !c.second.is_empty() => {
                     let ink = if c.now == Some(k) { mix(c.colour, GROUND, 0.2) } else { c.colour };
-                    // Each cell, from the ground line up, is of the part that fills the most of it.
-                    let (e, [_, second, foot], one) = (eighths(v), c.parts(k), top / high as f64);
-                    let ends = [(foot + second, v), (foot, foot + second), (0.0, foot)];
-                    let fills = |r: usize, i: usize| ends[i].1.min((r + 1) as f64 * one) - ends[i].0.max(r as f64 * one);
-                    let whose: Vec<usize> = (0..e.div_ceil(8)).map(|r| (0..3).max_by(|a, b| fills(r, *a).total_cmp(&fills(r, *b))).unwrap_or(2)).collect();
-                    for (r, i) in whose.iter().enumerate() {
-                        // The top is as fine as an eighth, where the cell under it says which part it is. Under half a cell it
-                        // always is, or the bar would look higher than a larger one.
-                        let fine = e < (r + 1) * 8 && (*i == 2 || e < r * 8 + 4 || r > 0 && whose[r - 1] == *i);
-                        let cell = if fine { Cell { c: DOWN[e - r * 8], ink: mix(GROUND, ink, SHADES[*i]), ground: None } } else { Cell { c: ['░', '▒', '█'][*i], ink, ground: None } };
-                        for b in 0..bw {
-                            g.set(x + b, y + high - r, cell);
-                        }
-                    }
+                    let [left, second, foot] = c.parts(k);
+                    let parts = [(foot, '█', 2), (second, '▒', 1), (left, '░', 0)].map(|(much, c, i)| (much, c, ink, mix(GROUND, ink, SHADES[i])));
+                    stack(g, x, bw, y + high, top / high as f64, &parts);
                 }
                 None => g.set(x + (bw - 1) / 2, y + high, Cell { c: '·', ink: GREY, ground: None }),
                 Some(v) => {
@@ -216,16 +245,24 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
                 }
             }
         }
+    }
+    let bw = if slot > 1 { slot - 1 } else { 1 };
+    if c.kind == Kind::Bars && (alone || side || c.stacked) {
         if let Some(k) = c.highest() {
             let s = number(c.counts()[k].unwrap_or(0.0));
+            // Side by side, it stands over the bar that is the highest.
+            let (first, bw) = match c.series.iter().position(|s| side && s.values[k] == c.values[k]) {
+                Some(i) => (col_of(k) + i * (bw / c.series.len()), bw / c.series.len()),
+                None => (col_of(k), bw),
+            };
             let r = row_of(c.values[k].unwrap_or(0.0));
-            let at = col_of(k) + bw;
+            let at = first + bw;
             let long = s.chars().count();
             // Above it, or beside its top where there is only the title above.
             if r > y + 1 {
-                g.put(&s, (col_of(k) + bw / 2).saturating_sub(long / 2).max(x0), r - 1, INK);
+                g.put(&s, (first + bw / 2).saturating_sub(long / 2).max(x0), r - 1, INK);
             } else {
-                g.put(&s, if at + long <= x0 + w { at } else { col_of(k).saturating_sub(long) }, r, INK);
+                g.put(&s, if at + long <= x0 + w { at } else { first.saturating_sub(long) }, r, INK);
             }
         }
     }
@@ -254,6 +291,32 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
     for k in given.iter().step_by(every) {
         let s = &c.labels[*k];
         g.put(s, col_of(*k).min(cols.saturating_sub(s.chars().count())), y + high + 1, DIM);
+    }
+}
+
+/// How much, what fills it, and its colour in a whole cell and in a finer one.
+type Part = (f64, char, Colour, Colour);
+
+/// A bar of parts, from the ground line up. A cell is worth `one`, and is of the part that fills the most of it.
+fn stack(g: &mut Grid, x: usize, w: usize, ground: usize, one: f64, parts: &[Part]) {
+    let mut ends = Vec::new();
+    let mut v = 0.0;
+    for p in parts {
+        ends.push((v, v + p.0));
+        v += p.0;
+    }
+    let e = ((v / one * 8.0).round() as usize).max(1);
+    let fills = |r: usize, i: usize| ends[i].1.min((r + 1) as f64 * one) - ends[i].0.max(r as f64 * one);
+    let whose: Vec<usize> = (0..e.div_ceil(8)).map(|r| (0..parts.len()).rev().max_by(|a, b| fills(r, *a).total_cmp(&fills(r, *b))).unwrap_or(0)).collect();
+    for (r, i) in whose.iter().enumerate() {
+        // The top is as fine as an eighth, where the cell under it says which part it is. Under half a cell it
+        // always is, or the bar would look higher than a larger one.
+        let fine = e < (r + 1) * 8 && (*i == 0 || e < r * 8 + 4 || r > 0 && whose[r - 1] == *i);
+        let (_, c, ink, finer) = parts[*i];
+        let cell = if fine { Cell { c: DOWN[e - r * 8], ink: finer, ground: None } } else { Cell { c, ink, ground: None } };
+        for b in 0..w {
+            g.set(x + b, ground - r, cell);
+        }
     }
 }
 
@@ -332,16 +395,21 @@ fn area(g: &mut Grid, c: &Chart, v: &Values, x: usize, y: usize, w: usize, high:
     }
 }
 
-/// Only the line, a dot in each half of a cell.
+/// Only the line, a dot in each half of a cell. `joined` fills a steep part, so that lines which cross can be followed.
 #[allow(clippy::too_many_arguments)]
-fn dots(g: &mut Grid, v: &Values, x: usize, y: usize, w: usize, high: usize, top: f64, colour: Colour) {
+fn dots(g: &mut Grid, v: &Values, x: usize, y: usize, w: usize, high: usize, top: f64, colour: Colour, joined: bool) {
     if v.is_empty() {
         return;
     }
     let tall = heights(v, w, high, top);
-    for k in 0..w {
-        for half in 0..2 {
-            let Some(t) = tall[k * 2 + half].map(|t| t.max(1) - 1) else { continue };
+    let at = |i: usize| tall.get(i).copied().flatten().map(|t| t.max(1) - 1);
+    for i in 0..w * 2 {
+        let (k, half) = (i / 2, i % 2);
+        let Some(end) = at(i) else { continue };
+        // From half way to the one before to half way to the next.
+        let near = [i.checked_sub(1).and_then(at), at(i + 1)].into_iter().flatten().filter(|_| joined).map(|o| (o + end).div_ceil(2));
+        let (low, up) = near.fold((end, end), |(a, b), o| (a.min(o), b.max(o)));
+        for t in low..=up {
             let r = (high - 1).saturating_sub(t / 4);
             let bit = [[64, 4, 2, 1], [128, 32, 16, 8]][half][t % 4];
             let had = g.rows.get(y + r).and_then(|l| l.get(x + k)).map_or(0, |c| c.c as u32);

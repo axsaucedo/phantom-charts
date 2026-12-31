@@ -16,6 +16,9 @@ pub const SHADES: [f64; 3] = [0.32, 0.58, 1.0];
 /// The usual ground of the terminal, which letters mix with to be darker.
 pub const GROUND: Colour = [0x0d, 0x07, 0x18, 255];
 
+/// The colours of several, in this order. More than these nobody can tell apart.
+pub const MANY: [&str; 7] = ["blue", "amber", "purple", "pink", "green", "red", "grey"];
+
 /// A number, or None where nothing was counted.
 pub type Values = Vec<Option<f64>>;
 
@@ -38,6 +41,14 @@ pub struct Row {
     pub earlier: Option<f64>,
 }
 
+/// One of several lines, or of several bars at each place.
+#[derive(Clone, Debug)]
+pub struct Series {
+    pub name: String,
+    pub colour: Colour,
+    pub values: Values,
+}
+
 #[derive(Clone, Debug)]
 pub struct Chart {
     pub kind: Kind,
@@ -46,7 +57,12 @@ pub struct Chart {
     pub colour: Colour,
     /// What the values are, for the words under the pointer: "commits".
     pub unit: String,
+    /// With `series`, the highest of them at each place, or their sum if they are stacked.
     pub values: Values,
+    /// Several with a name each, or none.
+    pub series: Vec<Series>,
+    /// The bars of a place stand on each other, the first at the foot.
+    pub stacked: bool,
     /// Under the marks. An empty one is not written.
     pub labels: Vec<String>,
     /// The same, longer, for the words under the pointer.
@@ -107,10 +123,24 @@ impl Chart {
         m.only(match kind {
             Kind::Large => &["kind", "title", "colour", "unit", "values", "labels", "spans", "value", "of", "under", "now"],
             Kind::Number => &["kind", "title", "colour", "value", "of", "under"],
-            Kind::Line | Kind::Bars => &["kind", "title", "note", "colour", "unit", "values", "labels", "spans", "target", "target_name", "earlier", "earlier_name", "part", "part_name", "second", "second_name", "rest", "now"],
+            Kind::Line | Kind::Bars => {
+                &["kind", "title", "note", "colour", "unit", "values", "labels", "spans", "target", "target_name", "earlier", "earlier_name", "part", "part_name", "second", "second_name", "rest", "now", "series", "stacked"]
+            }
             Kind::Rows => &["kind", "title", "note", "colour", "unit", "rows", "earlier_name"],
         })?;
-        let values = m.values("values", 0)?;
+        let series = m.series()?;
+        let stacked = match m.get("stacked") {
+            None => false,
+            Some(Json::Bool(b)) => *b,
+            _ => return Err(format!("{whose}: stacked is true or false")),
+        };
+        if stacked && (kind != Kind::Bars || series.is_empty()) {
+            return Err(format!("{whose}: stacked is for bars with series"));
+        }
+        if let Some(k) = ["values", "earlier", "part", "second", "colour"].into_iter().find(|k| !series.is_empty() && m.get(k).is_some()) {
+            return Err(format!("{whose}: {k} and series do not go together"));
+        }
+        let values = if series.is_empty() { m.values("values", 0)? } else { together(&series, stacked) };
         let n = values.len();
         if matches!(kind, Kind::Line | Kind::Bars) && n == 0 {
             return Err(format!("{whose}: it has no values"));
@@ -178,6 +208,8 @@ impl Chart {
             under: m.texts("under", 0)?,
             rows,
             values,
+            series,
+            stacked,
         })
     }
 
@@ -196,6 +228,19 @@ impl Chart {
     pub fn highest(&self) -> Option<usize> {
         let l = self.counts();
         (0..l.len()).filter(|i| l[*i].is_some_and(|v| v > 0.0)).fold(None, |b: Option<usize>, i| if b.is_some_and(|b| l[b] >= l[i]) { b } else { Some(i) })
+    }
+
+    /// The last value of one of several that is counted and not ahead, and its place.
+    pub fn last(&self, s: &Series) -> Option<(usize, f64)> {
+        (0..s.values.len()).rev().filter(|i| !self.ahead(*i)).find_map(|i| s.values[i].map(|v| (i, v)))
+    }
+
+    /// What stands beside several: the name, and at a line its last number.
+    pub fn called(&self, s: &Series) -> String {
+        match self.last(s).filter(|_| self.kind == Kind::Line) {
+            Some((_, v)) => format!("{} {}", s.name, number(v)),
+            None => s.name.clone(),
+        }
     }
 
     /// Lies after the value that is not finished yet.
@@ -224,6 +269,10 @@ impl Chart {
             let r = &self.rows[i];
             return [(self.unit.clone(), Some(r.value))].into_iter().chain(r.earlier.map(|e| (self.earlier_name.clone(), Some(e)))).collect();
         }
+        if !self.series.is_empty() {
+            let target = self.target.get(i).copied().flatten().map(|v| (self.target_name.clone(), Some(v)));
+            return self.series.iter().map(|s| (s.name.clone(), s.values[i])).chain(target).collect();
+        }
         let mut out = vec![(self.unit.clone(), self.values[i])];
         out.extend(self.part.get(i).map(|v| (self.part_name.clone(), *v)));
         out.extend(self.second.get(i).map(|v| (self.second_name.clone(), *v)));
@@ -231,6 +280,31 @@ impl Chart {
         out.extend(self.earlier.get(i).map(|v| (self.earlier_name.clone(), *v)));
         out
     }
+}
+
+/// The highest of several at each place, or their sum. None where none was counted.
+fn together(series: &[Series], sum: bool) -> Values {
+    let at = |i: usize| series.iter().filter_map(|s| s.values[i]).reduce(|a, b| if sum { a + b } else { a.max(b) });
+    (0..series[0].values.len()).map(at).collect()
+}
+
+/// Where names stand that want to be at these heights: at least `gap` apart, in their order, and between `from` and `to`.
+pub(crate) fn spread(want: &[f64], gap: f64, from: f64, to: f64) -> Vec<f64> {
+    let gap = gap.min((to - from) / (want.len().max(2) - 1) as f64);
+    let mut order: Vec<usize> = (0..want.len()).collect();
+    order.sort_by(|a, b| want[*a].total_cmp(&want[*b]));
+    let mut out = want.to_vec();
+    let mut least = from;
+    for i in &order {
+        out[*i] = out[*i].max(least);
+        least = out[*i] + gap;
+    }
+    let mut most = to;
+    for i in order.iter().rev() {
+        out[*i] = out[*i].min(most);
+        most = out[*i] - gap;
+    }
+    out
 }
 
 /// 1234 is 1,234, and 6.13 is 6.1.
@@ -328,6 +402,30 @@ impl Map<'_> {
         }
         let out = self.list(k)?.iter().map(|v| self.checked(k, v)).collect::<Result<Values, _>>()?;
         self.long(k, out.len(), n).map(|_| out)
+    }
+
+    fn series(&self) -> Result<Vec<Series>, String> {
+        let list = self.list("series")?;
+        if self.get("series").is_some() && list.is_empty() {
+            return Err(format!("{}: series is empty", self.whose));
+        }
+        if list.len() > MANY.len() {
+            return Err(format!("{}: series has {}, and a chart shows {} at most. Keep the largest and add up the rest", self.whose, list.len(), MANY.len()));
+        }
+        let mut out: Vec<Series> = Vec::new();
+        for (i, j) in list.iter().enumerate() {
+            let m = Map::of(j, &format!("{}, series {}", self.whose, i + 1))?;
+            m.only(&["name", "values", "colour"])?;
+            let s = Series { name: m.text("name")?, colour: m.colour(MANY[i])?, values: m.values("values", 0)? };
+            if s.name.is_empty() || s.values.is_empty() {
+                return Err(format!("{}: it needs a name and values", m.whose));
+            }
+            if let Some(f) = out.first().filter(|f| f.values.len() != s.values.len()) {
+                return Err(format!("{}: it has {} values and the first has {}", m.whose, s.values.len(), f.values.len()));
+            }
+            out.push(s);
+        }
+        Ok(out)
     }
 
     fn texts(&self, k: &str, n: usize) -> Result<Vec<String>, String> {

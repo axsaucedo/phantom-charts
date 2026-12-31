@@ -83,8 +83,10 @@ pub struct Area {
     pub index: usize,
     /// Where the pointer finds it.
     pub at: Rect,
-    /// The mark itself. A point has no size.
+    /// The mark itself. A point has no size. With several, the highest point, or all the bars of the place.
     pub mark: Rect,
+    /// How high the point of each of several lines is.
+    pub each: Vec<Option<f64>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -112,6 +114,8 @@ const BASE: Colour = [255, 255, 255, 0x2e];
 const PAD: f64 = 16.0;
 const GAP: f64 = 14.0;
 const ROW: f64 = 37.0;
+/// How far the names of several stand apart.
+const NAME: f64 = 26.0;
 /// The least height of a chart with axes, and what it likes.
 const LEAST: f64 = 170.0;
 const LIKED: f64 = 330.0;
@@ -143,7 +147,8 @@ pub fn draw(page: &Page, w: f64, h: f64, measure: Measure) -> Drawing {
                 (t, t.max(178.0))
             }
             Kind::Number => (92.0, 92.0),
-            Kind::Line | Kind::Bars => (LEAST, LIKED),
+            // Several need a line of text each for their names.
+            Kind::Line | Kind::Bars => (LEAST.max(108.0 + NAME * c.series.len() as f64), LIKED),
             Kind::Rows => {
                 let r = |n: usize| 64.0 + ROW * n as f64;
                 (r(c.rows.len().min(3)), r(c.rows.len()))
@@ -186,7 +191,10 @@ pub fn pointed(page: &Page, d: &Drawing, area: usize, w: f64, h: f64, measure: M
     match c.kind {
         Kind::Bars => {
             o.fill(a.at.x, a.at.y, a.at.w, a.at.h - 42.0, 4.0, light(0.05));
-            o.out.shapes.push(Shape::Box { at: a.mark, round: (a.mark.w / 3.0).min(7.0).min(a.mark.h), foot: true, fill: light(0.22), edge: None });
+            // Between bars side by side there is nothing to light.
+            if c.series.is_empty() || c.stacked {
+                o.out.shapes.push(Shape::Box { at: a.mark, round: (a.mark.w / 3.0).min(7.0).min(a.mark.h), foot: true, fill: light(0.22), edge: None });
+            }
         }
         Kind::Rows => {
             o.fill(a.at.x, a.at.y, a.at.w, a.at.h, 8.0, light(0.05));
@@ -195,7 +203,13 @@ pub fn pointed(page: &Page, d: &Drawing, area: usize, w: f64, h: f64, measure: M
         _ => {
             let foot = a.at.y + a.at.h - if c.kind == Kind::Line { 42.0 } else { 1.0 };
             o.rule(a.mark.x, a.at.y + if c.kind == Kind::Line { 0.0 } else { 8.0 }, a.mark.x, foot, fade(c.colour, 0.5), 1.5, (0.0, 0.0));
-            if c.values[a.index].is_some() {
+            for (s, y) in c.series.iter().zip(&a.each) {
+                if let Some(y) = *y {
+                    o.out.shapes.push(Shape::Dot { x: a.mark.x, y, r: 9.0, colour: fade(s.colour, 0.35) });
+                    o.out.shapes.push(Shape::Dot { x: a.mark.x, y, r: 4.5, colour: INK });
+                }
+            }
+            if c.series.is_empty() && c.values[a.index].is_some() {
                 o.out.shapes.push(Shape::Dot { x: a.mark.x, y: a.mark.y, r: 11.0, colour: fade(c.colour, 0.35) });
                 o.out.shapes.push(Shape::Dot { x: a.mark.x, y: a.mark.y, r: 5.5, colour: INK });
             }
@@ -209,7 +223,9 @@ pub fn pointed(page: &Page, d: &Drawing, area: usize, w: f64, h: f64, measure: M
             let n = v.map_or("not counted".to_string(), number);
             // With a second part, the foot and the second have the shades of the bar.
             let shade = if c.kind == Kind::Bars && !c.second.is_empty() { [2, 2, 1].get(i) } else { None };
-            let colour = if let Some(s) = shade {
+            let colour = if let Some(s) = c.series.get(i) {
+                s.colour
+            } else if let Some(s) = shade {
                 mix(GROUND, c.colour, SHADES[*s])
             } else if i == 0 {
                 c.colour
@@ -223,7 +239,9 @@ pub fn pointed(page: &Page, d: &Drawing, area: usize, w: f64, h: f64, measure: M
             // The first is "215 commits", the others "the day before: 53". A name such as "target 150" has its number already.
             (
                 colour,
-                if i == 0 {
+                if c.series.get(i).is_some() {
+                    format!("{name}: {n} {}", if v.is_some() { &c.unit } else { "" }).trim_end().to_string()
+                } else if i == 0 {
                     format!("{n} {}", c.unit).trim_end().to_string()
                 } else if name.ends_with(&n) {
                     name
@@ -333,7 +351,7 @@ impl Drawer<'_> {
     }
 
     fn area(&mut self, chart: usize, index: usize, at: Rect, mark: Rect) {
-        self.out.areas.push(Area { chart, index, at, mark });
+        self.out.areas.push(Area { chart, index, at, mark, each: Vec::new() });
     }
 
     fn chart(&mut self, c: &Chart, i: usize, r: Rect) {
@@ -405,7 +423,9 @@ impl Drawer<'_> {
         self.text(&c.note, r.x + r.w - 18.0, r.y + 12.0, 22.0, false, DIM, Align::Right, r.w - title - 60.0);
         let marks = ticks(c.top(), if r.h > 260.0 { 5 } else { 3 });
         let scale = marks.iter().map(|v| (self.measure)(&number(*v), 20.0, false)).fold(0.0, f64::max);
-        let (x0, x1, y0, y1) = (r.x + (scale + 28.0).max(62.0), r.x + r.w - 18.0, r.y + 66.0, r.y + r.h - 42.0);
+        // The names of several stand at the right.
+        let names = c.series.iter().map(|s| (self.measure)(&c.called(s), 20.0, true)).fold(0.0, f64::max).min(r.w * 0.34);
+        let (x0, x1, y0, y1) = (r.x + (scale + 28.0).max(62.0), r.x + r.w - 18.0 - if names > 0.0 { names + 12.0 } else { 0.0 }, r.y + 66.0, r.y + r.h - 42.0);
         let slot = (x1 - x0) / n as f64;
         // Above the highest there is room for its number.
         let top = c.top() * (y1 - y0) / (y1 - y0 - if c.kind == Kind::Bars { 28.0 } else { 8.0 }).max(1.0);
@@ -427,18 +447,68 @@ impl Drawer<'_> {
             self.text(&c.labels[*k], px(*k).clamp(r.x + 4.0 + half, r.x + r.w - 4.0 - half), y1 + 8.0, 20.0, false, DIM, Align::Centre, 1e6);
         }
         let earlier: Vec<_> = c.earlier.iter().enumerate().map(|(k, v)| v.map(|v| (px(k), py(v)))).collect();
+        // Side by side, the bars of a place fill most of its room.
+        let several = !c.series.is_empty();
+        let wide = if several && !c.stacked { (slot * 0.8).min(64.0 * c.series.len() as f64) } else { (slot * 0.7).min(64.0) };
+        let one = if several && !c.stacked { wide / c.series.len() as f64 } else { wide };
+        if several {
+            let mut want = Vec::new();
+            for (j, s) in c.series.iter().enumerate() {
+                if c.kind == Kind::Line {
+                    let points: Vec<_> = s.values.iter().enumerate().map(|(k, v)| v.filter(|_| !c.ahead(k)).map(|v| (px(k), py(v)))).collect();
+                    self.curve(&points, y1, s.colour, 3.5, 0.0, 6.0);
+                    if let Some((x, y)) = c.now.and_then(|k| points[k]) {
+                        self.out.shapes.push(Shape::Dot { x, y, r: 5.0, colour: INK });
+                    }
+                    want.push(c.last(s).map_or(y1, |(_, v)| py(v)));
+                } else {
+                    // As they stand on each other, from the top down.
+                    want.push(y0 + NAME * (0.5 + if c.stacked { c.series.len() - 1 - j } else { j } as f64));
+                }
+            }
+            for (s, y) in c.series.iter().zip(spread(&want, NAME, y0, y1)) {
+                self.text(&c.called(s), x1 + 12.0, y - 13.0, 20.0, true, s.colour, Align::Left, names + 1.0);
+            }
+        }
         if c.kind == Kind::Line {
             self.curve(&earlier, y1, fade(DIM, 0.55), 2.0, 0.0, 0.0);
             let points: Vec<_> = c.values.iter().enumerate().map(|(k, v)| v.filter(|_| !c.ahead(k)).map(|v| (px(k), py(v)))).collect();
-            self.curve(&points, y1, c.colour, 3.5, 0.42, 10.0);
-            if let Some((x, y)) = c.now.and_then(|k| points[k]) {
+            if !several {
+                self.curve(&points, y1, c.colour, 3.5, 0.42, 10.0);
+            }
+            if let Some((x, y)) = c.now.and_then(|k| points[k]).filter(|_| !several) {
                 self.out.shapes.push(Shape::Dot { x, y, r: 12.0, colour: fade(c.colour, 0.35) });
                 self.out.shapes.push(Shape::Dot { x, y, r: 6.0, colour: INK });
             }
         } else {
-            let bw = (slot * 0.7).min(64.0);
+            let bw = wide;
             let round = (bw / 3.0).min(7.0);
-            for k in 0..n {
+            for k in (0..n).filter(|k| several && !c.ahead(*k)) {
+                let see = if c.now == Some(k) { 0.6 } else { 1.0 };
+                if c.stacked && c.values[k].is_some_and(|v| v > 0.0) {
+                    let parts: Vec<_> = c.series.iter().rev().map(|s| (s.values[k].unwrap_or(0.0), mix(GROUND, s.colour, see))).collect();
+                    self.stack(px(k) - bw / 2.0, y1, bw, round, c.values[k].unwrap_or(0.0), &parts, &py);
+                    continue;
+                }
+                for (j, s) in c.series.iter().enumerate().filter(|(j, _)| !c.stacked || *j == 0) {
+                    let (x, bw) = (px(k) - wide / 2.0 + one * j as f64, if one > 6.0 { one - 2.0 } else { one });
+                    match if c.stacked { c.values[k] } else { s.values[k] } {
+                        None => self.out.shapes.push(Shape::Dot { x: x + bw / 2.0, y: y1 - 9.0, r: 3.0, colour: GREY }),
+                        Some(v) if v > 0.0 => {
+                            let h = (y1 - py(v)).max(2.0);
+                            self.out.shapes.push(Shape::Box {
+                                at: Rect { x, y: y1 - h, w: bw, h },
+                                round: (bw / 3.0).min(7.0).min(h),
+                                foot: true,
+                                fill: Fill::Down(fade(s.colour, 0.98 * see), fade(s.colour, 0.6 * see)),
+                                edge: None,
+                            });
+                        }
+                        Some(_) => self.fill(x, y1 - 1.0, bw, 2.0, 0.0, Fill::One(fade(s.colour, 0.8))),
+                    }
+                }
+            }
+            for k in (0..n).filter(|_| !several) {
                 let x = px(k) - bw / 2.0;
                 match c.values[k] {
                     _ if c.ahead(k) => {}
@@ -446,15 +516,8 @@ impl Drawer<'_> {
                     Some(v) if v > 0.0 && !c.second.is_empty() => {
                         // Only a little paler, or its foot looks like the second of another bar.
                         let see = if c.now == Some(k) { 0.8 } else { 1.0 };
-                        let all = (y1 - py(v)).max(2.0);
-                        let (mut h, mut up) = (all, v);
-                        // Each covers the foot of the one before, and the least of it that is more than 0 can be seen.
-                        for (much, shade) in c.parts(k).into_iter().zip(SHADES).filter(|p| p.0 > 0.0) {
-                            let round = if h == all { round.min(h) } else { 0.0 };
-                            self.out.shapes.push(Shape::Box { at: Rect { x, y: y1 - h, w: bw, h }, round, foot: true, fill: Fill::One(mix(GROUND, c.colour, shade * see)), edge: None });
-                            up -= much;
-                            h = (y1 - py(up)).min(h - 2.0).max(2.0);
-                        }
+                        let parts: Vec<_> = c.parts(k).into_iter().zip(SHADES).map(|(much, shade)| (much, mix(GROUND, c.colour, shade * see))).collect();
+                        self.stack(x, y1, bw, round, v, &parts, &py);
                     }
                     Some(v) => {
                         // 0 stands on the ground line, and the least that is more can be seen.
@@ -478,17 +541,36 @@ impl Drawer<'_> {
             self.curve(&earlier, y1, fade(DIM, 0.75), 2.0, 0.0, 0.0);
             if let Some(k) = c.highest() {
                 let v = c.values[k].unwrap_or(0.0);
-                self.text(&number(c.counts()[k].unwrap_or(0.0)), px(k), py(v) - 27.0, 20.0, true, INK, Align::Centre, 1e6);
+                // Side by side, it stands over the bar that is the highest.
+                let which = c.series.iter().position(|s| !c.stacked && s.values[k] == Some(v));
+                let x = which.map_or(px(k), |j| px(k) - wide / 2.0 + one * (j as f64 + 0.5));
+                self.text(&number(c.counts()[k].unwrap_or(0.0)), x, py(v) - 27.0, 20.0, true, INK, Align::Centre, 1e6);
             }
         }
         self.target(c, slot, x0, x1, &py);
         for k in 0..n {
             if !c.ahead(k) {
                 let y = c.values[k].map_or(y1, &py);
-                let wide = if c.kind == Kind::Bars { (slot * 0.7).min(64.0) } else { 0.0 };
+                let wide = if c.kind == Kind::Bars { wide } else { 0.0 };
                 let mark = Rect { x: px(k) - wide / 2.0, y, w: wide, h: if c.kind == Kind::Bars { y1 - y } else { 0.0 } };
                 self.area(i, k, Rect { x: x0 + k as f64 * slot, y: y0, w: slot, h: r.y + r.h - y0 }, mark);
+                if let Some(a) = self.out.areas.last_mut().filter(|_| c.kind == Kind::Line) {
+                    a.each = c.series.iter().map(|s| s.values[k].map(&py)).collect();
+                }
             }
+        }
+    }
+
+    /// A bar of several parts, from its top down, on the line `y1`.
+    fn stack(&mut self, x: f64, y1: f64, w: f64, round: f64, v: f64, parts: &[(f64, Colour)], py: &dyn Fn(f64) -> f64) {
+        let all = (y1 - py(v)).max(2.0);
+        let (mut h, mut up) = (all, v);
+        // Each covers the foot of the one before, and the least of it that is more than 0 can be seen.
+        for (much, colour) in parts.iter().filter(|p| p.0 > 0.0) {
+            let round = if h == all { round.min(h) } else { 0.0 };
+            self.out.shapes.push(Shape::Box { at: Rect { x, y: y1 - h, w, h }, round, foot: true, fill: Fill::One(*colour), edge: None });
+            up -= much;
+            h = (y1 - py(up)).min(h - 2.0).max(2.0);
         }
     }
 

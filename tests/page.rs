@@ -5,6 +5,7 @@ use charts::{Kind, Page, letters};
 const DAY: &str = include_str!("../examples/day.json");
 const MONTH: &str = include_str!("../examples/month.json");
 const WEEK: &str = include_str!("../examples/week.json");
+const NAMED: &str = include_str!("../examples/named.json");
 
 /// Letters about as wide as the Mac's.
 fn wide(s: &str, size: f64, _: bool) -> f64 {
@@ -30,7 +31,7 @@ fn marks_stand_where_their_numbers_say() {
             assert!(t[0] == 0.0 && t.len() - 1 <= at_most && t[t.len() - 1] <= most && t[t.len() - 1] * 2.0 >= most, "{most}: {t:?}");
         }
     }
-    for text in [DAY, MONTH, WEEK] {
+    for text in [DAY, MONTH, WEEK, NAMED] {
         for (cols, rows) in [(65, 47), (147, 47), (80, 60)] {
             let (p, d) = drawn(text, cols, rows);
             for (i, c) in p.charts.iter().enumerate() {
@@ -64,7 +65,7 @@ fn marks_stand_where_their_numbers_say() {
 
 #[test]
 fn nothing_leaves_its_card() {
-    for text in [DAY, MONTH, WEEK] {
+    for text in [DAY, MONTH, WEEK, NAMED] {
         for cols in 40..=169 {
             for rows in [20, 47, 51] {
                 let (p, d) = drawn(text, cols, rows);
@@ -265,7 +266,7 @@ fn a_part_alone_is_painted_as_before() {
 
 #[test]
 fn letters_say_the_same() {
-    for text in [DAY, MONTH, WEEK] {
+    for text in [DAY, MONTH, WEEK, NAMED] {
         let p = Page::read(text).unwrap();
         for cols in 40..=169 {
             let g = letters::draw(&p, cols, 60).plain();
@@ -326,6 +327,12 @@ fn wrong_input_is_named_in_one_line() {
         (&one(r#"{"kind":"bars","values":[9,9],"part":[4,6],"second":[5,4]}"#), "part and second are over the value at place 1"),
         (&one(r#"{"kind":"bars","values":[null],"part":[1],"second":[1]}"#), "part and second are over the value at place 0"),
         (&one(r#"{"kind":"bars","values":[9],"second":[null]}"#), "second stands on part, and there is no part"),
+        (&one(r#"{"kind":"line","series":[]}"#), "series is empty"),
+        (&one(r#"{"kind":"line","series":[{"name":"a","values":[1]},{"name":"b","values":[1,2]}]}"#), "series 2: it has 2 values and the first has 1"),
+        (&one(r#"{"kind":"line","series":[{"values":[1]}]}"#), "series 1: it needs a name and values"),
+        (&one(r#"{"kind":"line","values":[1],"series":[{"name":"a","values":[1]}]}"#), "values and series do not go together"),
+        (&one(r#"{"kind":"line","stacked":true,"series":[{"name":"a","values":[1]}]}"#), "stacked is for bars with series"),
+        (&one(&format!(r#"{{"kind":"line","series":[{}]}}"#, [r#"{"name":"a","values":[1]}"#; 8].join(","))), "series has 8, and a chart shows 7 at most"),
         (&one(r#"{"kind":"bars","values":[9,9],"part":[4,null],"second":[5,4]}"#), "second stands on part, and there is no part at place 1"),
     ] {
         let e = Page::read(text).unwrap_err();
@@ -385,4 +392,63 @@ fn under_a_line_each_dot_stands_on_another() {
         assert!(cells.iter().all(|c| filled.contains(&(c & half))), "{g}");
         assert!(filled[1..].iter().all(|f| cells.iter().any(|c| c & half == *f)), "each height is there");
     }
+}
+
+fn texts(d: &Drawing) -> Vec<(&str, f64, charts::Colour)> {
+    d.shapes.iter().filter_map(|s| if let Shape::Text { text, y, colour, .. } = s { Some((text.as_str(), *y, *colour)) } else { None }).collect()
+}
+
+#[test]
+fn several_lines_have_their_names_and_colours() {
+    let (p, d) = drawn(&one(r#"{"kind":"line","unit":"ms","series":[{"name":"search","values":[10,20,40]},{"name":"checkout","values":[30,30,39]},{"name":"login","values":[5,null,null],"colour":"red"}]}"#), 65, 16);
+    let c = &p.charts[0];
+    assert_eq!(c.series.iter().map(|s| s.colour).collect::<Vec<_>>(), ["blue", "amber", "red"].map(|n| charts::colour(n).unwrap()));
+    // Each point stands where its own number says, by one measure for all.
+    let ground = d.areas[0].at.y + d.areas[0].at.h - 42.0;
+    let by = (ground - d.areas[2].each[0].unwrap()) / 40.0;
+    for a in &d.areas {
+        for (s, y) in c.series.iter().zip(&a.each) {
+            assert_eq!(s.values[a.index].is_some(), y.is_some());
+            assert!(y.is_none_or(|y| (ground - y - s.values[a.index].unwrap() * by).abs() < 0.01));
+        }
+    }
+    // The names stand at the right with their last number, and none on another, though two lines end close together.
+    let names: Vec<_> = texts(&d).into_iter().filter(|t| ["search 40", "checkout 39", "login 5"].contains(&t.0)).collect();
+    assert_eq!(names.iter().map(|t| t.2).collect::<Vec<_>>(), c.series.iter().map(|s| s.colour).collect::<Vec<_>>());
+    assert!(names[1].1 - names[0].1 > 25.9 && names[2].1 > names[1].1, "{names:?}");
+    // The box at the pointer names each, also the one that was not counted.
+    let over = Drawing { shapes: charts::shapes::pointed(&p, &d, 1, 1040.0, 528.0, &wide), ..Default::default() };
+    assert_eq!(texts(&over).iter().map(|t| t.0).collect::<Vec<_>>(), ["2", "search: 20 ms", "checkout: 30 ms", "login: not counted"]);
+    let g = letters::draw(&p, 65, 16);
+    let plain = g.plain();
+    let row = |s: &str| plain.lines().position(|l| l.ends_with(s)).unwrap_or_else(|| panic!("{s}: {plain}"));
+    assert!(row("search 40") < row("checkout 39") && row("checkout 39") < row("login 5"));
+}
+
+#[test]
+fn several_bars_stand_side_by_side_or_on_each_other() {
+    let page = |more: &str| one(&format!(r#"{{"kind":"bars"{more},"series":[{{"name":"a","values":[10,0,null]}},{{"name":"b","values":[30,20,null]}}]}}"#));
+    let bars = |d: &Drawing| -> Vec<Rect> { d.shapes.iter().filter_map(|s| if let Shape::Box { at, foot: true, .. } = s { Some(*at) } else { None }).collect() };
+    let (p, d) = drawn(&page(""), 65, 16);
+    let b = bars(&d);
+    assert_eq!(b.len(), 3);
+    assert!((b[1].h / b[0].h - 3.0).abs() < 0.01 && b[0].x + b[0].w <= b[1].x, "{b:?}");
+    let over = |d: &Drawing, n: &str| d.shapes.iter().find_map(|s| if let Shape::Text { text, x, bold: true, .. } = s { (text == n).then_some(*x) } else { None });
+    assert!((over(&d, "30").unwrap() - b[1].x - b[1].w / 2.0).abs() < 1.1, "the number stands over the highest");
+    assert_eq!(p.charts[0].says(0), [("a".to_string(), Some(10.0)), ("b".to_string(), Some(30.0))]);
+    let plain = letters::draw(&p, 40, 12).plain();
+    assert!(plain.contains("█ a") && plain.contains("▒ b") && plain.matches('▒').count() > 10 && plain.contains("30"), "{plain}");
+    // On each other: the first at the foot, and the whole is as high as the sum.
+    let (p, d) = drawn(&page(r#","stacked":true"#), 65, 16);
+    let b = bars(&d);
+    assert!((b[0].h / b[1].h - 4.0).abs() < 0.01 && b[0].x == b[1].x, "{b:?}");
+    assert_eq!(p.charts[0].values, [Some(40.0), Some(20.0), None]);
+    assert!(over(&d, "40").is_some());
+    let plain = letters::draw(&p, 40, 12).plain();
+    let column: String = plain.lines().filter_map(|l| l.chars().nth(6)).collect();
+    assert!(column.contains("▒█"), "b stands on a: {plain}");
+    // Without a column for each bar, letters show them as lines.
+    let many = |n: usize| format!(r#"{{"name":"n{n}","values":[{}]}}"#, ["7"; 24].join(","));
+    let p = Page::read(&one(&format!(r#"{{"kind":"bars","series":[{},{},{}]}}"#, many(1), many(2), many(3)))).unwrap();
+    assert!(letters::draw(&p, 40, 12).plain().contains(|c: char| ('\u{2801}'..'\u{28ff}').contains(&c)));
 }
