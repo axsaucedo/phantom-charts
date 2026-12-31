@@ -7,7 +7,7 @@ target/release/charts examples/day.json --png day.png --size 1040x1551
 target/release/charts examples/day.json --letters --size 65x47
 ```
 
-The size is in pixels for a PNG and in cells for letters. A cell is 16 by 33 pixels. The ground of the PNG is clear and the text on it light, so it needs a dark one: `--ground "#0d0718"` paints it. A page wider than about 1,500 pixels gets two columns. What has no room is left out from the end. Without a size, a page is 65 by 47 cells, and a chart alone 65 by 16, or as high as its rows need. More rows than fit into 20,000 pixels are an error.
+The size is in pixels for a PNG and in cells for letters. A cell is 16 by 33 pixels. The ground of the PNG is clear and the text on it light, so it needs a dark one: `--ground "#0d0718"` paints it. A page wider than about 1,500 pixels gets two columns. What has no room is left out from the end. Without a size, a page is 65 by 47 cells, and a line or bars alone 65 by 16. Rows alone are as high as they need. More rows than fit into 20,000 pixels are an error.
 
 `target/release/charts --live page.json` shows the page in the terminal with the numbers under the pointer, and follows the file: write a new one, and the picture changes.
 
@@ -53,7 +53,7 @@ target/release/charts examples/times.csv --line day ms --by service --title "Res
 - **Commas, tabs or semicolons** stand between the cells, and a cell in quotes can hold them. Numbers have a point, and no comma.
 - **An empty cell,** `null` or `NA` was not counted. So was a place that one name has and another has not.
 - **Nothing is added up.** The same place twice for one name is an error with its line, since adding, the average and the last one give different charts.
-- **Times** such as `2026-12-31`, `2026-12` or `2026-12-31T10:00` stand at their true distance, in their order. A day, a week, a month or an hour that is missing between two others is a gap. So weekends break a line that has none. Times without an even step, such as those of a log, have to be rounded first. A month that ends earlier has its last day in the place of the 30th or 31st. One word among times is an error, and so is a time with a zone such as `+01:00`.
+- **Times** such as `2026-12-31`, `2026-12` or `2026-12-31T10:00` stand at their true distance, in their order. A day, a week, a month or an hour that is missing between two others is a gap. So weekends break a line that has none. Times without an even step, such as those of a log, have to be rounded first. A month that ends earlier has its last day in the place of the 30th or 31st. A time with a zone such as `+01:00` is an error. So is a word where more than half of the places are times. With fewer times, all places are words: each keeps its label, and they stand evenly in the order of the file.
 - **Numbers** go up from left to right and stand evenly. Other places stand in the order of the file.
 
 `--letters`, `--png`, `--picture` and `--live` go with it as with a page.
