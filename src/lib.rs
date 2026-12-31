@@ -3,6 +3,7 @@
 pub mod json;
 pub mod letters;
 pub mod shapes;
+pub mod table;
 use json::Json;
 
 /// Red, green, blue and how much it covers.
@@ -15,6 +16,9 @@ pub const TARGET: Colour = [0x2e, 0xe6, 0xa0, 255];
 pub const SHADES: [f64; 3] = [0.32, 0.58, 1.0];
 /// The usual ground of the terminal, which letters mix with to be darker.
 pub const GROUND: Colour = [0x0d, 0x07, 0x18, 255];
+
+/// The colours of several, in this order. More than these nobody can tell apart.
+pub const MANY: [&str; 7] = ["blue", "amber", "purple", "pink", "green", "red", "grey"];
 
 /// A number, or None where nothing was counted.
 pub type Values = Vec<Option<f64>>;
@@ -38,6 +42,14 @@ pub struct Row {
     pub earlier: Option<f64>,
 }
 
+/// One of several lines, or of several bars at each place.
+#[derive(Clone, Debug)]
+pub struct Series {
+    pub name: String,
+    pub colour: Colour,
+    pub values: Values,
+}
+
 #[derive(Clone, Debug)]
 pub struct Chart {
     pub kind: Kind,
@@ -46,7 +58,12 @@ pub struct Chart {
     pub colour: Colour,
     /// What the values are, for the words under the pointer: "commits".
     pub unit: String,
+    /// With `series`, the highest of them at each place, or their sum if they are stacked.
     pub values: Values,
+    /// Several with a name each, or none.
+    pub series: Vec<Series>,
+    /// The bars of a place stand on each other, the first at the foot.
+    pub stacked: bool,
     /// Under the marks. An empty one is not written.
     pub labels: Vec<String>,
     /// The same, longer, for the words under the pointer.
@@ -66,6 +83,9 @@ pub struct Chart {
     pub rest: Vec<(usize, usize)>,
     /// The value that is not finished yet. What comes after it lies ahead.
     pub now: Option<usize>,
+    /// Where the axis begins and ends, if not at 0 and at the highest.
+    pub from: Option<f64>,
+    pub to: Option<f64>,
     /// A large or a smaller number as it is written, what follows it, and the lines under it.
     pub value: String,
     pub of: String,
@@ -82,8 +102,30 @@ pub struct Page {
 
 impl Page {
     pub fn read(text: &str) -> Result<Page, String> {
-        let j = json::parse(text)?;
-        let m = Map::of(&j, "the page")?;
+        Page::from(&json::parse(text)?)
+    }
+
+    /// How many columns and rows it takes if nobody says. A chart alone is not as high as a page, and one of rows has room for all
+    /// of them. An error if that is more than `most`.
+    pub fn usual(&self, letters: bool, most: usize) -> Result<(usize, usize), String> {
+        let titled = !self.title.is_empty() || !self.note.is_empty();
+        // In a picture a row has 37 pixels, and a cell 33.
+        let (around, each, cell) = if letters { (if titled { 3 } else { 1 }, 1, 1) } else { (if titled { 132 } else { 90 }, 37, 33) };
+        Ok(match &self.charts[..] {
+            [c] if c.kind == Kind::Rows => {
+                let (n, room) = (c.rows.len(), (most * cell - around) / each);
+                if n > room {
+                    return Err(format!("{n} rows, and {} for {room}. Keep the largest{}", if letters { "letters have room" } else { "the picture has room" }, if letters { "" } else { ", or take --letters" }));
+                }
+                (65, (around + each * n).div_ceil(cell).max(3))
+            }
+            [c] if matches!(c.kind, Kind::Line | Kind::Bars) => (65, 16),
+            _ => (65, 47),
+        })
+    }
+
+    fn from(j: &Json) -> Result<Page, String> {
+        let m = Map::of(j, "the page")?;
         m.only(&["title", "note", "charts"])?;
         let charts = m.list("charts")?.iter().enumerate().map(|(i, c)| Chart::read(c, &format!("chart {}", i + 1))).collect::<Result<Vec<_>, _>>()?;
         if charts.is_empty() {
@@ -107,10 +149,45 @@ impl Chart {
         m.only(match kind {
             Kind::Large => &["kind", "title", "colour", "unit", "values", "labels", "spans", "value", "of", "under", "now"],
             Kind::Number => &["kind", "title", "colour", "value", "of", "under"],
-            Kind::Line | Kind::Bars => &["kind", "title", "note", "colour", "unit", "values", "labels", "spans", "target", "target_name", "earlier", "earlier_name", "part", "part_name", "second", "second_name", "rest", "now"],
+            Kind::Line | Kind::Bars => &[
+                "kind",
+                "title",
+                "note",
+                "colour",
+                "unit",
+                "values",
+                "labels",
+                "spans",
+                "target",
+                "target_name",
+                "earlier",
+                "earlier_name",
+                "part",
+                "part_name",
+                "second",
+                "second_name",
+                "rest",
+                "now",
+                "series",
+                "stacked",
+                "from",
+                "to",
+            ],
             Kind::Rows => &["kind", "title", "note", "colour", "unit", "rows", "earlier_name"],
         })?;
-        let values = m.values("values", 0)?;
+        let series = m.series()?;
+        let stacked = match m.get("stacked") {
+            None => false,
+            Some(Json::Bool(b)) => *b,
+            _ => return Err(format!("{whose}: stacked is true or false")),
+        };
+        if stacked && (kind != Kind::Bars || series.is_empty()) {
+            return Err(format!("{whose}: stacked is for bars with series"));
+        }
+        if let Some(k) = ["values", "earlier", "part", "second", "colour"].into_iter().find(|k| !series.is_empty() && m.get(k).is_some()) {
+            return Err(format!("{whose}: {k} and series do not go together"));
+        }
+        let values = if series.is_empty() { m.values("values", 0)? } else { together(&series, stacked) };
         let n = values.len();
         if matches!(kind, Kind::Line | Kind::Bars) && n == 0 {
             return Err(format!("{whose}: it has no values"));
@@ -146,6 +223,9 @@ impl Chart {
         if part.is_empty() && !second.is_empty() {
             return Err(format!("{whose}: second stands on part, and there is no part"));
         }
+        if let Some(i) = (0..n).find(|i| values[*i].is_some_and(|v| v < 0.0) && !part.is_empty() || stacked && series.iter().any(|s| s.values[*i].is_some_and(|v| v < 0.0))) {
+            return Err(format!("{whose}: a bar of parts has no number under 0, and there is one at place {i}, from 0"));
+        }
         for (i, s) in second.iter().enumerate() {
             let Some(s) = s else { continue };
             let p = part[i].ok_or(format!("{whose}: second stands on part, and there is no part at place {i}, from 0"))?;
@@ -155,7 +235,16 @@ impl Chart {
             }
         }
         let or = |s: String, d: &str| if s.is_empty() { d.to_string() } else { s };
-        Ok(Chart {
+        let (from, to) = (m.number("from")?, m.number("to")?);
+        if kind == Kind::Bars && (from.is_some_and(|f| f > 0.0) || to.is_some_and(|t| t < 0.0)) {
+            return Err(format!("{whose}: a bar stands on 0, so from is at most 0 and to at least 0. A line can begin elsewhere"));
+        }
+        if let (Some(f), Some(t)) = (from, to)
+            && f >= t
+        {
+            return Err(format!("{whose}: from is {f} and to is {t}"));
+        }
+        let chart = Chart {
             kind,
             title: m.text("title")?,
             note: m.text("note")?,
@@ -178,13 +267,42 @@ impl Chart {
             under: m.texts("under", 0)?,
             rows,
             values,
-        })
+            series,
+            stacked,
+            from,
+            to,
+        };
+        // One that is cut off would look like another number.
+        let outside = chart.drawn().find(|v| from.is_some_and(|f| *v < f) || to.is_some_and(|t| *v > t));
+        match outside {
+            Some(v) => Err(format!("{whose}: {v} lies outside of from and to")),
+            None => Ok(chart),
+        }
     }
 
-    /// The highest that has to fit, of all that is drawn. Never 0.
+    /// The highest that has to fit, of all that is drawn. Always more than `low`.
     pub fn top(&self) -> f64 {
-        let all = [&self.values, &self.target, &self.earlier].into_iter().flatten().flatten().copied().fold(0.0, f64::max);
-        if all > 0.0 { all } else { 1.0 }
+        let low = self.low();
+        let all = self.to.unwrap_or_else(|| self.drawn().fold(if self.from.is_some() { low } else { 0.0 }, f64::max));
+        if all > low { all } else { low + 1.0 }
+    }
+
+    /// The lowest that has to fit: 0 or less, or where the axis begins.
+    pub fn low(&self) -> f64 {
+        self.from.unwrap_or_else(|| self.drawn().fold(0.0, f64::min))
+    }
+
+    fn drawn(&self) -> impl Iterator<Item = f64> + '_ {
+        let several = self.series.iter().flat_map(|s| &s.values);
+        [&self.values, &self.target, &self.earlier].into_iter().flatten().chain(several).flatten().copied()
+    }
+
+    /// The lowest bar under 0: its place, which of several it is, and its number.
+    pub fn lowest(&self) -> Option<(usize, usize, f64)> {
+        let one = [&self.values];
+        let all: Vec<&Values> = if self.series.is_empty() { one.to_vec() } else { self.series.iter().map(|s| &s.values).collect() };
+        let under = all.iter().enumerate().flat_map(|(j, v)| v.iter().enumerate().filter_map(move |(i, v)| v.filter(|v| *v < 0.0).map(|v| (i, j, v))));
+        under.filter(|b| !self.ahead(b.0)).min_by(|a, b| a.2.total_cmp(&b.2))
     }
 
     /// What the number over the highest bar speaks of: the values, or with a second part the foot, since that is what counts.
@@ -194,8 +312,32 @@ impl Chart {
 
     /// The place of the highest of what counts, the first of them. None if all are 0 or none.
     pub fn highest(&self) -> Option<usize> {
-        let l = self.counts();
-        (0..l.len()).filter(|i| l[*i].is_some_and(|v| v > 0.0)).fold(None, |b: Option<usize>, i| if b.is_some_and(|b| l[b] >= l[i]) { b } else { Some(i) })
+        highest(self.counts())
+    }
+
+    /// The last value of one of several that is counted and not ahead, and its place.
+    pub fn last(&self, s: &Series) -> Option<(usize, f64)> {
+        (0..s.values.len()).rev().filter(|i| !self.ahead(*i)).find_map(|i| s.values[i].map(|v| (i, v)))
+    }
+
+    /// What stands beside several: the name, and at a line its last number.
+    pub fn called(&self, s: &Series) -> String {
+        match self.last(s).filter(|_| self.kind == Kind::Line) {
+            Some((_, v)) => format!("{} {}", s.name, self.says_number(v)),
+            None => s.name.clone(),
+        }
+    }
+
+    /// A number of this chart as it is written: 6.1, but 0.912 where all lies within 1.
+    pub fn says_number(&self, v: f64) -> String {
+        let rows = self.rows.iter().flat_map(|r| [Some(r.value), r.earlier]).flatten();
+        let wide = if self.kind == Kind::Rows { rows.fold(0.0, |m: f64, v| m.max(v.abs())) } else { self.top() - self.low() };
+        digits(v, if wide > 1.0 || wide <= 0.0 { 1 } else { (3.0 - wide.log10().ceil()).min(12.0) as usize })
+    }
+
+    /// A stack in which one was not counted, so that its height is not the whole.
+    pub fn lacks(&self, i: usize) -> bool {
+        self.stacked && self.values[i].is_some() && self.series.iter().any(|s| s.values[i].is_none())
     }
 
     /// Lies after the value that is not finished yet.
@@ -224,6 +366,10 @@ impl Chart {
             let r = &self.rows[i];
             return [(self.unit.clone(), Some(r.value))].into_iter().chain(r.earlier.map(|e| (self.earlier_name.clone(), Some(e)))).collect();
         }
+        if !self.series.is_empty() {
+            let target = self.target.get(i).copied().flatten().map(|v| (self.target_name.clone(), Some(v)));
+            return self.series.iter().map(|s| (s.name.clone(), s.values[i])).chain(target).collect();
+        }
         let mut out = vec![(self.unit.clone(), self.values[i])];
         out.extend(self.part.get(i).map(|v| (self.part_name.clone(), *v)));
         out.extend(self.second.get(i).map(|v| (self.second_name.clone(), *v)));
@@ -233,10 +379,58 @@ impl Chart {
     }
 }
 
+/// The place of the highest that is over 0, the first of them.
+pub(crate) fn highest(l: &Values) -> Option<usize> {
+    (0..l.len()).filter(|i| l[*i].is_some_and(|v| v > 0.0)).fold(None, |b: Option<usize>, i| if b.is_some_and(|b| l[b] >= l[i]) { b } else { Some(i) })
+}
+
+/// The highest of several at each place, or their sum. None where none was counted.
+fn together(series: &[Series], sum: bool) -> Values {
+    let at = |i: usize| series.iter().filter_map(|s| s.values[i]).reduce(|a, b| if sum { a + b } else { a.max(b) });
+    (0..series[0].values.len()).map(at).collect()
+}
+
+/// Where names stand that want to be at these heights: at least `gap` apart, in their order, and between `from` and `to`.
+pub(crate) fn spread(want: &[f64], gap: f64, from: f64, to: f64) -> Vec<f64> {
+    let gap = gap.min((to - from) / (want.len().max(2) - 1) as f64);
+    let mut order: Vec<usize> = (0..want.len()).collect();
+    order.sort_by(|a, b| want[*a].total_cmp(&want[*b]));
+    let mut out = want.to_vec();
+    let mut least = from;
+    for i in &order {
+        out[*i] = out[*i].max(least);
+        least = out[*i] + gap;
+    }
+    let mut most = to;
+    for i in order.iter().rev() {
+        out[*i] = out[*i].min(most);
+        most = out[*i] - gap;
+    }
+    out
+}
+
 /// 1234 is 1,234, and 6.13 is 6.1.
 pub fn number(v: f64) -> String {
-    let r = (v * 10.0).round() / 10.0;
-    let whole = format!("{}", r.trunc() as i64);
+    digits(v, 1)
+}
+
+/// The numbers beside an axis, with as many digits as tell them apart.
+pub fn beside(ticks: &[f64]) -> Vec<String> {
+    let step = ticks.get(1).map_or(1.0, |t| t - ticks[0]);
+    ticks.iter().map(|t| digits(*t, (-(step * 1.001).log10().floor()).clamp(1.0, 12.0) as usize)).collect()
+}
+
+/// With so many digits after the point at most, and no 0 at their end.
+pub fn digits(v: f64, most: usize) -> String {
+    if v < 0.0 {
+        let n = digits(-v, most);
+        return if n == "0" { n } else { format!("-{n}") };
+    }
+    let ten = 10f64.powi(most as i32);
+    // Rounded first, since a half goes up. What is too large for that has no digits there anyway.
+    let written = format!("{:.most$}", if v < 1e15 / ten { (v * ten).round() / ten } else { v });
+    let (whole, after) = written.split_once('.').unwrap_or((&written, ""));
+    let after = after.trim_end_matches('0');
     let mut out = String::new();
     for (i, c) in whole.chars().enumerate() {
         if i > 0 && (whole.len() - i) % 3 == 0 {
@@ -244,14 +438,27 @@ pub fn number(v: f64) -> String {
         }
         out.push(c);
     }
-    if r.fract() == 0.0 { out } else { format!("{out}.{}", (r.fract() * 10.0).round() as i64) }
+    if after.is_empty() { out } else { format!("{out}.{after}") }
 }
 
 /// Round steps up to `most`: 1, 2 or 5 times a power of ten, at most so many of them.
 pub fn ticks(most: f64, at_most: usize) -> Vec<f64> {
+    between(0.0, most, at_most)
+}
+
+/// The same from a lowest up. 0 is one of them if it lies between.
+pub fn between(low: f64, top: f64, at_most: usize) -> Vec<f64> {
+    let most = top - low;
     let p = 10f64.powf((most / at_most as f64).log10().floor());
     let step = [1.0, 2.0, 5.0, 10.0].map(|m| m * p).into_iter().find(|s| most / s <= at_most as f64).unwrap_or(p * 10.0);
-    if step > 0.0 { (0..=(most / step) as usize).map(|i| i as f64 * step).collect() } else { vec![0.0] } // too small to be divided
+    if step > 0.0 {
+        {
+            // 0.94 is a little less than 94 times 0.01 for a computer.
+            ((low / step - 1e-9).ceil() as i64..=(top / step + 1e-9).floor() as i64).map(|i| (i as f64 * step).clamp(low, top)).collect()
+        }
+    } else {
+        vec![0.0]
+    } // too small to be divided
 }
 
 pub fn mix(a: Colour, b: Colour, t: f64) -> Colour {
@@ -261,6 +468,9 @@ pub fn mix(a: Colour, b: Colour, t: f64) -> Colour {
 pub fn fade(c: Colour, a: f64) -> Colour {
     [c[0], c[1], c[2], (c[3] as f64 * a.clamp(0.0, 1.0)).round() as u8]
 }
+
+/// What can be under 0. A part of a bar can't, nor can a place.
+const BELOW: [&str; 6] = ["values", "value", "earlier", "target", "from", "to"];
 
 /// One object of the JSON, with whose it is for the errors.
 struct Map<'a> {
@@ -300,8 +510,9 @@ impl Map<'_> {
     fn checked(&self, k: &str, v: &Json) -> Result<Option<f64>, String> {
         match v {
             Json::Null => Ok(None),
-            Json::Num(n) if (0.0..1e15).contains(n) => Ok(Some(*n)),
-            _ => Err(format!("{}: {k} has something that is not a number from 0 or null", self.whose)),
+            Json::Num(n) if n.abs() < 1e15 && (*n >= 0.0 || BELOW.contains(&k)) => Ok(Some(*n)),
+            Json::Num(n) if n.abs() < 1e15 => Err(format!("{}: {k} has {n}, and begins at 0", self.whose)),
+            _ => Err(format!("{}: {k} has something that is not a number or null", self.whose)),
         }
     }
 
@@ -330,11 +541,36 @@ impl Map<'_> {
         self.long(k, out.len(), n).map(|_| out)
     }
 
+    fn series(&self) -> Result<Vec<Series>, String> {
+        let list = self.list("series")?;
+        if self.get("series").is_some() && list.is_empty() {
+            return Err(format!("{}: series is empty", self.whose));
+        }
+        if list.len() > MANY.len() {
+            return Err(format!("{}: series has {}, and a chart shows {} at most. Keep the largest and add up the rest", self.whose, list.len(), MANY.len()));
+        }
+        let mut out: Vec<Series> = Vec::new();
+        for (i, j) in list.iter().enumerate() {
+            let m = Map::of(j, &format!("{}, series {}", self.whose, i + 1))?;
+            m.only(&["name", "values", "colour"])?;
+            let s = Series { name: m.text("name")?, colour: m.colour(MANY[i])?, values: m.values("values", 0)? };
+            if s.name.is_empty() || s.values.is_empty() {
+                return Err(format!("{}: it needs a name and values", m.whose));
+            }
+            if let Some(f) = out.first().filter(|f| f.values.len() != s.values.len()) {
+                return Err(format!("{}: it has {} values and the first has {}", m.whose, s.values.len(), f.values.len()));
+            }
+            out.push(s);
+        }
+        Ok(out)
+    }
+
     fn texts(&self, k: &str, n: usize) -> Result<Vec<String>, String> {
         let one = |v: &Json| match v {
             Json::Str(s) => Ok(s.clone()),
             Json::Null => Ok(String::new()),
-            Json::Num(v) => Ok(number(*v)),
+            // A year has no comma, and 0.25 stays what it is.
+            Json::Num(v) => Ok(v.to_string()),
             _ => Err(format!("{}: {k} has something that is not a text", self.whose)),
         };
         let out = self.list(k)?.iter().map(one).collect::<Result<Vec<_>, _>>()?;

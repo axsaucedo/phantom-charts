@@ -83,8 +83,10 @@ pub struct Area {
     pub index: usize,
     /// Where the pointer finds it.
     pub at: Rect,
-    /// The mark itself. A point has no size.
+    /// The mark itself. A point has no size. With several, the highest point, or all the bars of the place.
     pub mark: Rect,
+    /// How high the point of each of several lines is.
+    pub each: Vec<Option<f64>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -112,6 +114,8 @@ const BASE: Colour = [255, 255, 255, 0x2e];
 const PAD: f64 = 16.0;
 const GAP: f64 = 14.0;
 const ROW: f64 = 37.0;
+/// How far the names of several stand apart.
+const NAME: f64 = 26.0;
 /// The least height of a chart with axes, and what it likes.
 const LEAST: f64 = 170.0;
 const LIKED: f64 = 330.0;
@@ -143,7 +147,8 @@ pub fn draw(page: &Page, w: f64, h: f64, measure: Measure) -> Drawing {
                 (t, t.max(178.0))
             }
             Kind::Number => (92.0, 92.0),
-            Kind::Line | Kind::Bars => (LEAST, LIKED),
+            // Several need a line of text each for their names.
+            Kind::Line | Kind::Bars => (LEAST.max(108.0 + NAME * c.series.len() as f64), LIKED),
             Kind::Rows => {
                 let r = |n: usize| 64.0 + ROW * n as f64;
                 (r(c.rows.len().min(3)), r(c.rows.len()))
@@ -186,7 +191,10 @@ pub fn pointed(page: &Page, d: &Drawing, area: usize, w: f64, h: f64, measure: M
     match c.kind {
         Kind::Bars => {
             o.fill(a.at.x, a.at.y, a.at.w, a.at.h - 42.0, 4.0, light(0.05));
-            o.out.shapes.push(Shape::Box { at: a.mark, round: (a.mark.w / 3.0).min(7.0).min(a.mark.h), foot: true, fill: light(0.22), edge: None });
+            // Between bars side by side there is nothing to light.
+            if c.series.is_empty() || c.stacked {
+                o.out.shapes.push(Shape::Box { at: a.mark, round: if c.values[a.index].is_some_and(|v| v < 0.0) { 0.0 } else { (a.mark.w / 3.0).min(7.0).min(a.mark.h) }, foot: true, fill: light(0.22), edge: None });
+            }
         }
         Kind::Rows => {
             o.fill(a.at.x, a.at.y, a.at.w, a.at.h, 8.0, light(0.05));
@@ -195,7 +203,13 @@ pub fn pointed(page: &Page, d: &Drawing, area: usize, w: f64, h: f64, measure: M
         _ => {
             let foot = a.at.y + a.at.h - if c.kind == Kind::Line { 42.0 } else { 1.0 };
             o.rule(a.mark.x, a.at.y + if c.kind == Kind::Line { 0.0 } else { 8.0 }, a.mark.x, foot, fade(c.colour, 0.5), 1.5, (0.0, 0.0));
-            if c.values[a.index].is_some() {
+            for (s, y) in c.series.iter().zip(&a.each) {
+                if let Some(y) = *y {
+                    o.out.shapes.push(Shape::Dot { x: a.mark.x, y, r: 9.0, colour: fade(s.colour, 0.35) });
+                    o.out.shapes.push(Shape::Dot { x: a.mark.x, y, r: 4.5, colour: INK });
+                }
+            }
+            if c.series.is_empty() && c.values[a.index].is_some() {
                 o.out.shapes.push(Shape::Dot { x: a.mark.x, y: a.mark.y, r: 11.0, colour: fade(c.colour, 0.35) });
                 o.out.shapes.push(Shape::Dot { x: a.mark.x, y: a.mark.y, r: 5.5, colour: INK });
             }
@@ -206,10 +220,12 @@ pub fn pointed(page: &Page, d: &Drawing, area: usize, w: f64, h: f64, measure: M
         .into_iter()
         .enumerate()
         .map(|(i, (name, v))| {
-            let n = v.map_or("not counted".to_string(), number);
+            let n = v.map_or("not counted".to_string(), |v| c.says_number(v));
             // With a second part, the foot and the second have the shades of the bar.
             let shade = if c.kind == Kind::Bars && !c.second.is_empty() { [2, 2, 1].get(i) } else { None };
-            let colour = if let Some(s) = shade {
+            let colour = if let Some(s) = c.series.get(i) {
+                s.colour
+            } else if let Some(s) = shade {
                 mix(GROUND, c.colour, SHADES[*s])
             } else if i == 0 {
                 c.colour
@@ -223,7 +239,9 @@ pub fn pointed(page: &Page, d: &Drawing, area: usize, w: f64, h: f64, measure: M
             // The first is "215 commits", the others "the day before: 53". A name such as "target 150" has its number already.
             (
                 colour,
-                if i == 0 {
+                if c.series.get(i).is_some() {
+                    format!("{name}: {n} {}", if v.is_some() { &c.unit } else { "" }).trim_end().to_string()
+                } else if i == 0 {
                     format!("{n} {}", c.unit).trim_end().to_string()
                 } else if name.ends_with(&n) {
                     name
@@ -333,7 +351,7 @@ impl Drawer<'_> {
     }
 
     fn area(&mut self, chart: usize, index: usize, at: Rect, mark: Rect) {
-        self.out.areas.push(Area { chart, index, at, mark });
+        self.out.areas.push(Area { chart, index, at, mark, each: Vec::new() });
     }
 
     fn chart(&mut self, c: &Chart, i: usize, r: Rect) {
@@ -362,8 +380,9 @@ impl Drawer<'_> {
         if shown {
             let n = c.values.len();
             let (x0, step, top) = (r.x + left, (r.w - left - 2.0) / (n - 1) as f64, c.top());
-            let points = c.values.iter().enumerate().map(|(k, v)| v.filter(|_| !c.ahead(k)).map(|v| (x0 + step * k as f64, r.y + r.h - 3.0 - v / top * (r.h - 34.0)))).collect::<Vec<_>>();
-            self.curve(&points, r.y + r.h - 1.0, c.colour, 2.5, 0.34, 0.0);
+            let py = |v: f64| r.y + r.h - 3.0 - (v - c.low()) / (top - c.low()) * (r.h - 34.0);
+            let points = c.values.iter().enumerate().map(|(k, v)| v.filter(|_| !c.ahead(k)).map(|v| (x0 + step * k as f64, py(v)))).collect::<Vec<_>>();
+            self.curve(&points, if c.low() < 0.0 { py(0.0) } else { r.y + r.h - 1.0 }, c.colour, 2.5, 0.34, 0.0);
             for (k, p) in points.iter().enumerate() {
                 if let Some((x, y)) = p {
                     self.area(i, k, Rect { x: x - step / 2.0, y: r.y, w: step, h: r.h }, Rect { x: *x, y: *y, w: 0.0, h: 0.0 });
@@ -391,9 +410,11 @@ impl Drawer<'_> {
             }
             let steps = smooth(&p);
             if cover > 0.0 {
+                // What goes under 0 is filled up to it, all as strong as each other.
+                let fill = if p.iter().any(|p| p.1 > foot + 0.5) { Fill::One(fade(colour, cover * 0.4)) } else { Fill::Down(fade(colour, cover), fade(colour, 0.01)) };
                 let mut under = steps.clone();
                 under.extend([Step::Line(p[p.len() - 1].0, foot), Step::Line(p[0].0, foot)]);
-                self.out.shapes.push(Shape::Path { steps: under, fill: Fill::Down(fade(colour, cover), fade(colour, 0.01)), edge: None, glow: 0.0 });
+                self.out.shapes.push(Shape::Path { steps: under, fill, edge: None, glow: 0.0 });
             }
             self.out.shapes.push(Shape::Path { steps, fill: Fill::None, edge: Some(Stroke { colour, width, dash: (0.0, 0.0) }), glow });
         }
@@ -403,19 +424,27 @@ impl Drawer<'_> {
         let n = c.values.len();
         let title = self.text(&c.title, r.x + 18.0, r.y + 12.0, 22.0, true, INK, Align::Left, r.w - 36.0);
         self.text(&c.note, r.x + r.w - 18.0, r.y + 12.0, 22.0, false, DIM, Align::Right, r.w - title - 60.0);
-        let marks = ticks(c.top(), if r.h > 260.0 { 5 } else { 3 });
-        let scale = marks.iter().map(|v| (self.measure)(&number(*v), 20.0, false)).fold(0.0, f64::max);
-        let (x0, x1, y0, y1) = (r.x + (scale + 28.0).max(62.0), r.x + r.w - 18.0, r.y + 66.0, r.y + r.h - 42.0);
+        let marks = between(c.low(), c.top(), if r.h > 260.0 { 5 } else { 3 });
+        let says = beside(&marks);
+        let scale = says.iter().map(|s| (self.measure)(s, 20.0, false)).fold(0.0, f64::max);
+        // The names of several stand at the right.
+        let names = c.series.iter().map(|s| (self.measure)(&c.called(s), 20.0, true)).fold(0.0, f64::max).min(r.w * 0.34);
+        let (x0, x1, y0, y1) = (r.x + (scale + 28.0).max(62.0), r.x + r.w - 18.0 - if names > 0.0 { names + 12.0 } else { 0.0 }, r.y + 66.0, r.y + r.h - 42.0);
         let slot = (x1 - x0) / n as f64;
-        // Above the highest there is room for its number.
-        let top = c.top() * (y1 - y0) / (y1 - y0 - if c.kind == Kind::Bars { 28.0 } else { 8.0 }).max(1.0);
-        let (px, py) = (|k: usize| x0 + (k as f64 + 0.5) * slot, |v: f64| y1 - v / top * (y1 - y0));
+        // Above the highest there is room for its number, and under the lowest too.
+        let free = if c.kind == Kind::Bars { 28.0 } else { 8.0 };
+        let under = if c.low() < 0.0 { free } else { 0.0 };
+        let all = (y1 - y0 - free - under).max(1.0);
+        let (px, py) = (|k: usize| x0 + (k as f64 + 0.5) * slot, |v: f64| y1 - under - (v - c.low()) / (c.top() - c.low()) * all);
+        // What stands on 0, or on the foot of an axis that begins elsewhere. There a fill would say how much, so a line has none.
+        let zero = py(0f64.clamp(c.low(), c.top()));
+        let cover = if c.low() > 0.0 || c.top() < 0.0 { 0.0 } else { 0.42 };
         for (a, b) in &c.rest {
             self.fill(x0 + *a as f64 * slot, y0, (b - a) as f64 * slot, y1 - y0, 0.0, Fill::One([0, 0, 0, 0x50]));
         }
-        for v in &marks {
-            self.rule(x0, py(*v), x1, py(*v), if *v > 0.0 { GRID } else { BASE }, 1.0, (0.0, 0.0));
-            self.text(&number(*v), x0 - 12.0, py(*v) - 13.0, 20.0, false, DIM, Align::Right, 1e6);
+        for (v, s) in marks.iter().zip(&says) {
+            self.rule(x0, py(*v), x1, py(*v), if *v == 0.0 { BASE } else { GRID }, 1.0, (0.0, 0.0));
+            self.text(s, x0 - 12.0, py(*v) - 13.0, 20.0, false, DIM, Align::Right, 1e6);
         }
         // Labels that would touch the one before are left out, all by the same rule. Empty ones are left out already.
         let given: Vec<usize> = (0..c.labels.len()).filter(|k| !c.labels[*k].is_empty()).collect();
@@ -427,68 +456,141 @@ impl Drawer<'_> {
             self.text(&c.labels[*k], px(*k).clamp(r.x + 4.0 + half, r.x + r.w - 4.0 - half), y1 + 8.0, 20.0, false, DIM, Align::Centre, 1e6);
         }
         let earlier: Vec<_> = c.earlier.iter().enumerate().map(|(k, v)| v.map(|v| (px(k), py(v)))).collect();
+        // Side by side, the bars of a place fill most of its room.
+        let several = !c.series.is_empty();
+        let wide = if several && !c.stacked { (slot * 0.8).min(64.0 * c.series.len() as f64) } else { (slot * 0.7).min(64.0) };
+        let one = if several && !c.stacked { wide / c.series.len() as f64 } else { wide };
+        if several {
+            let mut want = Vec::new();
+            for (j, s) in c.series.iter().enumerate() {
+                if c.kind == Kind::Line {
+                    let points: Vec<_> = s.values.iter().enumerate().map(|(k, v)| v.filter(|_| !c.ahead(k)).map(|v| (px(k), py(v)))).collect();
+                    self.curve(&points, zero, s.colour, 3.5, 0.0, 6.0);
+                    if let Some((x, y)) = c.now.and_then(|k| points[k]) {
+                        self.out.shapes.push(Shape::Dot { x, y, r: 5.0, colour: INK });
+                    }
+                    want.push(c.last(s).map_or(y1, |(_, v)| py(v)));
+                } else {
+                    // As they stand on each other, from the top down.
+                    want.push(y0 + NAME * (0.5 + if c.stacked { c.series.len() - 1 - j } else { j } as f64));
+                }
+            }
+            for (s, y) in c.series.iter().zip(spread(&want, NAME, y0, y1)) {
+                self.text(&c.called(s), x1 + 12.0, y - 13.0, 20.0, true, s.colour, Align::Left, names + 1.0);
+            }
+        }
         if c.kind == Kind::Line {
-            self.curve(&earlier, y1, fade(DIM, 0.55), 2.0, 0.0, 0.0);
+            self.curve(&earlier, zero, fade(DIM, 0.55), 2.0, 0.0, 0.0);
             let points: Vec<_> = c.values.iter().enumerate().map(|(k, v)| v.filter(|_| !c.ahead(k)).map(|v| (px(k), py(v)))).collect();
-            self.curve(&points, y1, c.colour, 3.5, 0.42, 10.0);
-            if let Some((x, y)) = c.now.and_then(|k| points[k]) {
+            if !several {
+                self.curve(&points, zero, c.colour, 3.5, cover, 10.0);
+            }
+            if let Some((x, y)) = c.now.and_then(|k| points[k]).filter(|_| !several) {
                 self.out.shapes.push(Shape::Dot { x, y, r: 12.0, colour: fade(c.colour, 0.35) });
                 self.out.shapes.push(Shape::Dot { x, y, r: 6.0, colour: INK });
             }
         } else {
-            let bw = (slot * 0.7).min(64.0);
+            let bw = wide;
             let round = (bw / 3.0).min(7.0);
-            for k in 0..n {
+            for k in (0..n).filter(|k| several && !c.ahead(*k)) {
+                let see = if c.now == Some(k) { 0.6 } else { 1.0 };
+                if c.stacked && c.values[k].is_some_and(|v| v > 0.0) {
+                    let parts: Vec<_> = c.series.iter().rev().map(|s| (s.values[k].unwrap_or(0.0), mix(GROUND, s.colour, see))).collect();
+                    self.stack(px(k) - bw / 2.0, zero, bw, round, c.values[k].unwrap_or(0.0), &parts, &py);
+                    if c.lacks(k) {
+                        self.out.shapes.push(Shape::Dot { x: px(k), y: c.values[k].map_or(zero, py) - 9.0, r: 3.0, colour: GREY });
+                    }
+                    continue;
+                }
+                for (j, s) in c.series.iter().enumerate().filter(|(j, _)| !c.stacked || *j == 0) {
+                    let (x, bw) = (px(k) - wide / 2.0 + one * j as f64, if one > 6.0 && !c.stacked { one - 2.0 } else { one });
+                    match if c.stacked { c.values[k] } else { s.values[k] } {
+                        None => self.out.shapes.push(Shape::Dot { x: x + bw / 2.0, y: zero - 9.0, r: 3.0, colour: GREY }),
+                        Some(v) if v > 0.0 => {
+                            let h = (zero - py(v)).max(2.0);
+                            self.out.shapes.push(Shape::Box {
+                                at: Rect { x, y: zero - h, w: bw, h },
+                                round: (bw / 3.0).min(7.0).min(h),
+                                foot: true,
+                                fill: Fill::Down(fade(s.colour, 0.98 * see), fade(s.colour, 0.6 * see)),
+                                edge: None,
+                            });
+                        }
+                        Some(v) if v < 0.0 => self.fill(x, zero, bw, (py(v) - zero).max(2.0), 0.0, Fill::Down(fade(s.colour, 0.6 * see), fade(s.colour, 0.98 * see))),
+                        Some(_) => self.fill(x, zero - 1.0, bw, 2.0, 0.0, Fill::One(fade(s.colour, 0.8))),
+                    }
+                }
+            }
+            for k in (0..n).filter(|_| !several) {
                 let x = px(k) - bw / 2.0;
                 match c.values[k] {
                     _ if c.ahead(k) => {}
-                    None => self.out.shapes.push(Shape::Dot { x: px(k), y: y1 - 9.0, r: 3.0, colour: GREY }),
+                    None => self.out.shapes.push(Shape::Dot { x: px(k), y: zero - 9.0, r: 3.0, colour: GREY }),
                     Some(v) if v > 0.0 && !c.second.is_empty() => {
                         // Only a little paler, or its foot looks like the second of another bar.
                         let see = if c.now == Some(k) { 0.8 } else { 1.0 };
-                        let all = (y1 - py(v)).max(2.0);
-                        let (mut h, mut up) = (all, v);
-                        // Each covers the foot of the one before, and the least of it that is more than 0 can be seen.
-                        for (much, shade) in c.parts(k).into_iter().zip(SHADES).filter(|p| p.0 > 0.0) {
-                            let round = if h == all { round.min(h) } else { 0.0 };
-                            self.out.shapes.push(Shape::Box { at: Rect { x, y: y1 - h, w: bw, h }, round, foot: true, fill: Fill::One(mix(GROUND, c.colour, shade * see)), edge: None });
-                            up -= much;
-                            h = (y1 - py(up)).min(h - 2.0).max(2.0);
-                        }
+                        let parts: Vec<_> = c.parts(k).into_iter().zip(SHADES).map(|(much, shade)| (much, mix(GROUND, c.colour, shade * see))).collect();
+                        self.stack(x, zero, bw, round, v, &parts, &py);
                     }
                     Some(v) => {
                         // 0 stands on the ground line, and the least that is more can be seen.
-                        let bh = if v > 0.0 { (y1 - py(v)).max(2.0) } else { 0.0 };
+                        let bh = if v > 0.0 { (zero - py(v)).max(2.0) } else { 0.0 };
                         let see = if c.now == Some(k) { 0.45 } else { 1.0 };
                         let part = c.part.get(k).copied().flatten().filter(|p| *p > 0.0);
                         let foot = if part.is_some() || !c.part.is_empty() { 0.78 } else { 0.5 };
                         if v > 0.0 {
-                            self.out.shapes.push(Shape::Box { at: Rect { x, y: y1 - bh, w: bw, h: bh }, round: round.min(bh), foot: true, fill: Fill::Down(fade(c.colour, 0.98 * see), fade(c.colour, foot * see)), edge: None });
+                            self.out.shapes.push(Shape::Box { at: Rect { x, y: zero - bh, w: bw, h: bh }, round: round.min(bh), foot: true, fill: Fill::Down(fade(c.colour, 0.98 * see), fade(c.colour, foot * see)), edge: None });
+                        } else if v < 0.0 {
+                            self.fill(x, zero, bw, (py(v) - zero).max(2.0), 0.0, Fill::Down(fade(c.colour, 0.5 * see), fade(c.colour, 0.98 * see)));
                         } else {
-                            self.fill(x, y1 - 1.0, bw, 2.0, 0.0, Fill::One(fade(c.colour, 0.8)));
+                            self.fill(x, zero - 1.0, bw, 2.0, 0.0, Fill::One(fade(c.colour, 0.8)));
                         }
                         if let Some(p) = part {
-                            let ph = (y1 - py(p)).max(2.0).min(bh);
-                            self.fill(x, y1 - ph, bw, ph, 0.0, Fill::One(mix(c.colour, GROUND, 0.6)));
-                            self.fill(x, y1 - ph - 2.0, bw, 2.0f64.min(bh - ph), 0.0, Fill::One(GROUND));
+                            let ph = (zero - py(p)).max(2.0).min(bh);
+                            self.fill(x, zero - ph, bw, ph, 0.0, Fill::One(mix(c.colour, GROUND, 0.6)));
+                            self.fill(x, zero - ph - 2.0, bw, 2.0f64.min(bh - ph), 0.0, Fill::One(GROUND));
                         }
                     }
                 }
             }
-            self.curve(&earlier, y1, fade(DIM, 0.75), 2.0, 0.0, 0.0);
+            self.curve(&earlier, zero, fade(DIM, 0.75), 2.0, 0.0, 0.0);
+            if let Some((k, j, v)) = c.lowest() {
+                let x = if several { px(k) - wide / 2.0 + one * (j as f64 + 0.5) } else { px(k) };
+                self.text(&c.says_number(v), x, py(v) + 1.0, 20.0, true, INK, Align::Centre, 1e6);
+            }
             if let Some(k) = c.highest() {
                 let v = c.values[k].unwrap_or(0.0);
-                self.text(&number(c.counts()[k].unwrap_or(0.0)), px(k), py(v) - 27.0, 20.0, true, INK, Align::Centre, 1e6);
+                // Side by side, it stands over the bar that is the highest.
+                let which = c.series.iter().position(|s| !c.stacked && s.values[k] == Some(v));
+                let x = which.map_or(px(k), |j| px(k) - wide / 2.0 + one * (j as f64 + 0.5));
+                self.text(&c.says_number(c.counts()[k].unwrap_or(0.0)), x, py(v) - if c.lacks(k) { 38.0 } else { 27.0 }, 20.0, true, INK, Align::Centre, 1e6);
             }
         }
         self.target(c, slot, x0, x1, &py);
         for k in 0..n {
             if !c.ahead(k) {
-                let y = c.values[k].map_or(y1, &py);
-                let wide = if c.kind == Kind::Bars { (slot * 0.7).min(64.0) } else { 0.0 };
-                let mark = Rect { x: px(k) - wide / 2.0, y, w: wide, h: if c.kind == Kind::Bars { y1 - y } else { 0.0 } };
+                let y = c.values[k].map_or(zero, &py);
+                // Side by side, all the bars of the place, from the highest to the lowest.
+                let least = c.series.iter().filter_map(|s| s.values[k]).chain(c.values[k]).fold(0.0, f64::min);
+                let mark = if c.kind == Kind::Bars { Rect { x: px(k) - wide / 2.0, y: y.min(zero), w: wide, h: py(least) - y.min(zero) } } else { Rect { x: px(k), y, w: 0.0, h: 0.0 } };
                 self.area(i, k, Rect { x: x0 + k as f64 * slot, y: y0, w: slot, h: r.y + r.h - y0 }, mark);
+                if let Some(a) = self.out.areas.last_mut().filter(|_| c.kind == Kind::Line) {
+                    a.each = c.series.iter().map(|s| s.values[k].map(&py)).collect();
+                }
             }
+        }
+    }
+
+    /// A bar of several parts, from its top down, on the line `y1`.
+    fn stack(&mut self, x: f64, y1: f64, w: f64, round: f64, v: f64, parts: &[(f64, Colour)], py: &dyn Fn(f64) -> f64) {
+        let all = (y1 - py(v)).max(2.0);
+        let (mut h, mut up) = (all, v);
+        // Each covers the foot of the one before, and the least of it that is more than 0 can be seen.
+        for (much, colour) in parts.iter().filter(|p| p.0 > 0.0) {
+            let round = if h == all { round.min(h) } else { 0.0 };
+            self.out.shapes.push(Shape::Box { at: Rect { x, y: y1 - h, w, h }, round, foot: true, fill: Fill::One(*colour), edge: None });
+            up -= much;
+            h = (y1 - py(up)).min(h - 2.0).max(2.0);
         }
     }
 
@@ -549,27 +651,33 @@ impl Drawer<'_> {
         let names = (c.rows.iter().map(|r| wide(&r.name, 22.0)).fold(0.0, f64::max) + 22.0).min(r.w * 0.36);
         let notes = c.rows.iter().map(|r| wide(&r.note, 20.0)).fold(0.0, f64::max);
         let notes = if notes > 0.0 { notes + 24.0 } else { 0.0 };
-        let numbers = c.rows.iter().map(|r| wide(&number(r.value), 22.0)).fold(0.0, f64::max) + 20.0;
+        let numbers = c.rows.iter().map(|r| wide(&c.says_number(r.value), 22.0)).fold(0.0, f64::max) + 20.0;
         let x0 = r.x + 18.0 + names;
         let room = (r.x + r.w - 18.0 - notes - numbers - x0).max(10.0);
-        let most = c.rows.iter().flat_map(|r| [r.value, r.earlier.unwrap_or(0.0)]).fold(0.0, f64::max).max(1e-9);
+        let all = || c.rows.iter().flat_map(|r| [r.value, r.earlier.unwrap_or(0.0)]);
+        // With numbers under 0, their bars go to the left from where 0 stands.
+        let low = all().fold(0.0, f64::min);
+        let most = (all().fold(0.0, f64::max) - low).max(1e-9);
+        let zero = x0 - low / most * room;
         let fit = ((r.h - 64.0) / ROW + 0.01) as usize;
         for (k, row) in c.rows.iter().take(fit).enumerate() {
             let y = r.y + 54.0 + ROW * k as f64;
             self.text(&row.name, r.x + 18.0, y, 22.0, false, mix(DIM, INK, 0.45), Align::Left, names - 10.0);
-            let long = |v: f64| if v > 0.0 { (v / most * room).max(3.0) } else { 0.0 };
+            let long = |v: f64| if v != 0.0 { (v.abs() / most * room).max(3.0) } else { 0.0 };
+            let from = |v: f64| if v < 0.0 { zero - long(v) } else { zero };
             let both = c.rows.iter().any(|r| r.earlier.is_some());
             let (top, high) = if both { (y + 3.0, 17.0) } else { (y + 5.0, 19.0) };
             self.fill(x0, top, room, high, 6.0, Fill::One([255, 255, 255, 8]));
-            if row.value > 0.0 {
-                self.fill(x0, top, long(row.value), high, 6.0, Fill::Across(fade(c.colour, 0.6), c.colour))
+            if row.value != 0.0 {
+                let (near, far) = (fade(c.colour, 0.6), c.colour);
+                self.fill(from(row.value), top, long(row.value), high, 6.0, if row.value > 0.0 { Fill::Across(near, far) } else { Fill::Across(far, near) })
             }
-            if let Some(e) = row.earlier.filter(|e| *e > 0.0) {
-                self.fill(x0, top + high + 3.0, long(e), 5.0, 2.5, Fill::One(fade(DIM, 0.7)))
+            if let Some(e) = row.earlier.filter(|e| *e != 0.0) {
+                self.fill(from(e), top + high + 3.0, long(e), 5.0, 2.5, Fill::One(fade(DIM, 0.7)))
             }
-            self.text(&number(row.value), r.x + r.w - 18.0 - notes, y, 22.0, false, INK, Align::Right, 1e6);
+            self.text(&c.says_number(row.value), r.x + r.w - 18.0 - notes, y, 22.0, false, INK, Align::Right, 1e6);
             self.text(&row.note, r.x + r.w - 18.0, y + 1.0, 20.0, false, DIM, Align::Right, 1e6);
-            self.area(i, k, Rect { x: r.x + 8.0, y: y - 3.0, w: r.w - 16.0, h: ROW }, Rect { x: x0, y: top, w: long(row.value), h: high });
+            self.area(i, k, Rect { x: r.x + 8.0, y: y - 3.0, w: r.w - 16.0, h: ROW }, Rect { x: from(row.value), y: top, w: long(row.value), h: high });
         }
     }
 }

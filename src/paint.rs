@@ -209,3 +209,30 @@ pub fn png(mut px: Vec<u8>, width: usize, height: usize) -> Option<Vec<u8>> {
         to.finalize().then(|| data.to_vec())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_shape_is_painted_in_its_place_and_colour() {
+        let (red, blue) = ([200, 40, 20, 255], [20, 40, 200, 255]);
+        let (one, down) = (Rect { x: 10.0, y: 10.0, w: 20.0, h: 20.0 }, Rect { x: 40.0, y: 10.0, w: 20.0, h: 80.0 });
+        let square = |at, fill| Shape::Box { at, round: 0.0, foot: false, fill, edge: None };
+        let shapes = [
+            square(one, Fill::One(red)),
+            square(down, Fill::Down(red, blue)),
+            Shape::Dot { x: 80.0, y: 20.0, r: 10.0, colour: blue },
+            Shape::Text { text: "H".into(), x: 80.0, y: 60.0, size: 20.0, bold: true, colour: red, align: Align::Left },
+        ];
+        let px = paint(&shapes, &Fonts::default(), vec![0; 100 * 100 * 4], 100, 100, 1.0).unwrap();
+        let at = |x: usize, y: usize| -> Colour { px[(y * 100 + x) * 4..][..4].try_into().unwrap() };
+        let near = |a: Colour, b: Colour| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) < 6);
+        assert!(near(at(20, 20), red), "{:?}", at(20, 20));
+        assert!(near(at(50, 11), red) && near(at(50, 88), blue) && near(at(50, 50), [110, 40, 110, 255]), "{:?} {:?} {:?}", at(50, 11), at(50, 50), at(50, 88));
+        assert!([(80, 12), (80, 27), (72, 20), (87, 20)].iter().all(|(x, y)| near(at(*x, *y), blue)), "the dot is round");
+        // The letter stands within its own height, below the place that it is given.
+        let inked: Vec<usize> = (32..100).filter(|y| (70..100).any(|x| at(x, *y)[3] > 0)).collect();
+        assert!(inked.len() > 10 && inked[0] >= 60 && inked[inked.len() - 1] < 82, "{inked:?}");
+    }
+}

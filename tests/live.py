@@ -1,8 +1,8 @@
 """Checks charts --live in a terminal that is played: python3 live.py. It leaves its pictures in tmp/live, to look at. Needs Pillow."""
-import json, os, pathlib, shutil, sys, time
+import json, os, pathlib, pty, shutil, subprocess, sys, time
 
 sys.dont_write_bytecode = True
-from screen import END, Screen
+from screen import CHARTS, END, Screen
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 tmp = ROOT / "tmp/live"; shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True)
@@ -38,4 +38,12 @@ page.write_text("{"); got = s.take(2.5); says("a broken file keeps the page and 
 s.write(b"l"); says("l gives letters", "Commits an hour" in s.take(1).decode(errors="replace"))
 s.write(b"l"); says("l gives the picture back", s.take(1).count(b"a=T") == 12)
 s.write(b"q"); s.take(0.5); says("q ends it, and the screen is as before", os.waitpid(s.pid, 0)[1] == 0 and s.raw.rstrip().endswith(b"\x1b[?1049l"))
+table = tmp / "times.csv"; shutil.copy(ROOT / "examples/times.csv", table)
+s = Screen(table, 65, 17, "--line", "day", "ms", "--by", "service"); look("named"); whole = len(s.places) == s.rows - 1
+table.write_text(table.read_text().replace("Sun,search,396", "Sun,search,96")); got = s.take(2.5); look("named-new")
+says("a CSV file is followed too, with its words", whole and got.count(b"a=T") > 0)
+s.write(b"q"); s.take(0.5); os.waitpid(s.pid, 0)
+try: alone = subprocess.run([CHARTS], stdin=pty.openpty()[1], capture_output=True, text=True, timeout=10)
+except subprocess.TimeoutExpired: alone = None
+says("without a page it says how one comes in, and does not wait for it", alone and (alone.returncode, alone.stdout) == (1, "") and "charts < PAGE.json" in alone.stderr)
 sys.exit(bad > 0)

@@ -222,17 +222,20 @@ fn straight(px: &[u8]) -> Vec<u8> {
     out
 }
 
-fn read(file: &PathBuf) -> Result<Page, String> {
-    Page::read(&std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?)
+/// How the text of the file becomes a page.
+type Reads<'a> = &'a dyn Fn(&str) -> Result<Page, String>;
+
+fn read(file: &PathBuf, how: Reads) -> Result<Page, String> {
+    how(&std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?)
 }
 
 fn stamp(file: &PathBuf) -> Option<(SystemTime, u64)> {
     std::fs::metadata(file).and_then(|m| Ok((m.modified()?, m.len()))).ok()
 }
 
-pub fn run(file: PathBuf) -> Result<(), String> {
+pub fn run(file: PathBuf, how: Reads) -> Result<(), String> {
     let mut seen = stamp(&file);
-    let page = read(&file)?;
+    let page = read(&file, how)?;
     let mut tty = Tty::open().map_err(|e| format!("no terminal: {e}"))?;
     for s in [libc::SIGWINCH, libc::SIGHUP, libc::SIGTERM] {
         // SAFETY: the handler only sets a flag.
@@ -241,13 +244,13 @@ pub fn run(file: PathBuf) -> Result<(), String> {
     let tmp = std::env::temp_dir().join(format!("charts-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
     tty.write(OURS);
-    let done = show(&mut tty, page, &file, &mut seen, tmp.clone());
+    let done = show(&mut tty, page, &file, how, &mut seen, tmp.clone());
     drop(tty);
     let _ = std::fs::remove_dir_all(tmp);
     done
 }
 
-fn show(tty: &mut Tty, page: Page, file: &PathBuf, seen: &mut Option<(SystemTime, u64)>, tmp: PathBuf) -> Result<(), String> {
+fn show(tty: &mut Tty, page: Page, file: &PathBuf, how: Reads, seen: &mut Option<(SystemTime, u64)>, tmp: PathBuf) -> Result<(), String> {
     let (cols, rows, cell, shows) = tty.ask();
     let mut l = Live { page, fonts: Fonts::default(), cols, rows: rows - 1, cell, letters: !shows, drawing: Default::default(), base: vec![], shown: vec![], ids: vec![], next: 1, tmp, old: vec![] };
     let foot = if shows { "point or click   l letters   q ends" } else { "letters, since this terminal shows no pictures   q ends" };
@@ -283,7 +286,7 @@ fn show(tty: &mut Tty, page: Page, file: &PathBuf, seen: &mut Option<(SystemTime
         let now = stamp(file);
         if now != *seen {
             *seen = now;
-            match read(file) {
+            match read(file, how) {
                 Ok(p) => {
                     l.page = p;
                     l.lay()?;

@@ -8,13 +8,13 @@ CELL, GROUND, END = (16, 33), "#0d0718", b"\x1b[?2026l"
 
 
 class Screen:
-    def __init__(self, page, cols, rows):
+    def __init__(self, page, cols, rows, *words):
         self.page, self.cols, self.rows = page, cols, rows
         self.pictures, self.places, self.raw = {}, {}, b""
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             time.sleep(0.3)
-            os.execv(CHARTS, ["charts", "--live", str(page)])
+            os.execv(CHARTS, ["charts", "--live", str(page), *words])
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, cols * CELL[0], rows * CELL[1]))
         self.first = self.take(5, b"\x1b[c")
         self.write(b"\x1b[6;33;16t\x1b_Gi=1;OK\x1b\\\x1b[?62c")

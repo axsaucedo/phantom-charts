@@ -1,0 +1,24 @@
+{
+"title": "Three services",
+"note": "made up",
+"charts": [
+ {"kind": "line", "title": "Response time, ms", "unit": "ms", "labels": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], "target": 360, "target_name": "limit 360",
+  "series": [
+   {"name": "search", "values": [212, 218, 241, 305, 388, 402, 396]},
+   {"name": "checkout", "values": [340, 331, 352, 349, 344, 338, 329]},
+   {"name": "login", "values": [121, 118, 125, 119, 122, 117, 120]}
+  ]},
+ {"kind": "bars", "title": "Errors a day", "unit": "errors", "labels": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+  "series": [
+   {"name": "search", "values": [12, 9, 14, 31, 44, null, 38]},
+   {"name": "checkout", "values": [21, 18, 25, 20, 22, 17, 15]},
+   {"name": "login", "values": [3, 0, 4, 2, 5, 1, 2]}
+  ]},
+ {"kind": "bars", "title": "Requests, thousands", "unit": "thousand", "labels": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], "stacked": true,
+  "series": [
+   {"name": "search", "values": [410, 432, 455, 470, 498, 301, 284]},
+   {"name": "checkout", "values": [120, 131, 128, 140, 166, 190, 175]},
+   {"name": "login", "values": [88, 90, 87, 91, 102, 60, 55]}
+  ]}
+]
+}
