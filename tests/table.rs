@@ -114,5 +114,35 @@ fn what_is_no_time_keeps_its_words() {
     assert_eq!((c.labels.join("|").as_str(), &c.series[1].values), ("1|2|10", &vec![None, Some(7.0), None]));
     let a = ask(Kind::Line, "t", &["n"]);
     wrong(&a, "t,n\n2026-12-30T10:00:01,1\n2026-12-31T11:07:13,2\n2026-12-31T11:07:14,3\n", "t: these times have no even step, and would give");
-    wrong(&a, "t,n\n2026-12-30,1\n2026-12-30T00:00,2\n", "in two ways");
+    wrong(&a, "t,n\n2026-12-30,1\n2026-12-30T00:00,2\n", "line 3: t: 2026-12-30T00:00 is there in two ways");
+    // One word among times, or a form that is not known, is named, since it would turn all of them to words.
+    wrong(&a, "t,n\n2026-12-30,1\n,2\n2026-12-31,3\n", "line 3: t: \"\" is no time, and most of the others are");
+    wrong(&a, "t,n\n2026-12-30T10:00+01:00,1\n2026-12-30T11:00+01:00,2\n", "line 2: t: \"2026-12-30T10:00+01:00\" is a time in a form that is not known");
+    assert_eq!(line(&["2026-12-28 to 31", "2027-01-04 to 7"]).0, "2026-12-28 to 31|2027-01-04 to 7");
+}
+
+#[test]
+fn months_end_on_different_days() {
+    let (labels, _, values) = line(&["2026-01-31", "2026-02-28", "2026-03-31", "2026-05-31"]);
+    assert_eq!((labels.as_str(), values.len(), values[3]), ("31 Jan|28 Feb|31 Mar|30 Apr|31 May", 5, None));
+    // The 30th of each month, without February.
+    assert_eq!(line(&["2026-01-30", "2026-03-30", "2026-04-30"]).0, "30 Jan|28 Feb|30 Mar|30 Apr");
+}
+
+#[test]
+fn over_a_year_a_label_has_its_year() {
+    assert_eq!(line(&["2025-06-30", "2025-07-01", "2026-06-29"]).0.split('|').next(), Some("30 Jun"));
+    let l = line(&["2025-06-30", "2025-07-01", "2026-06-30"]).0;
+    assert!(l.starts_with("30 Jun 2025|") && l.ends_with("|30 Jun 2026"));
+    let l = line(&["2025-06", "2025-07", "2026-06"]).0;
+    assert!(l.starts_with("Jun 2025|Jul") && !l.contains("2026-"), "{l}");
+    let l = line(&["2025-06", "2025-07", "2026-07"]).0;
+    assert!(l.starts_with("Jun 2025|Jul 2025|") && l.ends_with("|Jul 2026"), "{l}");
+}
+
+#[test]
+fn no_control_character_comes_with_the_words() {
+    let a = Ask { title: Some("a\u{1b}]0;b\u{7}".into()), ..ask(Kind::Bars, "day", &["ms"]) };
+    assert_eq!(a.page("day,ms\nMon,1\n").unwrap().charts[0].title, "a ]0;b ");
+    wrong(&a, "day,ms,ms\nMon,1,2\n", "there are 2 columns \"ms\"");
 }

@@ -267,7 +267,7 @@ fn a_part_alone_is_painted_as_before() {
 
 #[test]
 fn letters_say_the_same() {
-    for text in [DAY, MONTH, WEEK, NAMED] {
+    for text in [DAY, MONTH, WEEK, NAMED, BELOW] {
         let p = Page::read(text).unwrap();
         for cols in 40..=169 {
             let g = letters::draw(&p, cols, 60).plain();
@@ -277,6 +277,9 @@ fn letters_say_the_same() {
                 if c.kind == Kind::Bars {
                     let most = charts::number(if c.second.is_empty() { &c.values } else { &c.part }[c.highest().unwrap()].unwrap());
                     assert!(g.contains(&most), "the highest, {most}, at {cols}:\n{g}");
+                }
+                if let Some((_, _, v)) = c.lowest().filter(|_| c.kind == Kind::Bars) {
+                    assert!(g.contains(&charts::number(v)), "the lowest, {v}, at {cols}:\n{g}");
                 }
                 for r in c.rows.iter().filter(|r| r.name.len() < 12) {
                     let l = g.lines().find(|l| l.starts_with(&r.name)).unwrap();
@@ -499,6 +502,8 @@ fn an_axis_begins_and_ends_where_it_is_told() {
     let by = (side[0].1 - side[4].1) / 0.04;
     assert!((d.areas[0].mark.y - d.areas[2].mark.y - by * 0.022).abs() < 0.01);
     assert!(!d.shapes.iter().any(|s| matches!(s, Shape::Path { fill: Fill::Down(..) | Fill::One(_), .. })), "a fill from elsewhere than 0 would say how much");
+    let (_, d) = drawn(&one(r#"{"kind":"line","values":[-20,-11],"to":-10}"#), 65, 16);
+    assert!(!d.shapes.iter().any(|s| matches!(s, Shape::Path { fill: Fill::Down(..) | Fill::One(_), .. })), "nor one from -10");
     let g = letters::draw(&p, 65, 16).plain();
     assert!(g.contains("0.92") && !g.contains('⣿'), "{g}");
     let over = Drawing { shapes: charts::shapes::pointed(&p, &d, 0, 1040.0, 528.0, &wide), ..Default::default() };
@@ -523,4 +528,47 @@ fn small_numbers_and_years_are_written_as_they_are() {
     assert!(g.contains("0.912") && g.contains("0.917"), "{g}");
     let p = Page::read(&one(r#"{"kind":"bars","values":[1,2],"labels":[2025,0.25]}"#)).unwrap();
     assert_eq!(p.charts[0].labels, ["2025", "0.25"]);
+}
+
+#[test]
+fn a_stack_that_lacks_one_says_so() {
+    let (p, d) = drawn(&one(r#"{"kind":"bars","stacked":true,"series":[{"name":"a","values":[3,4,null]},{"name":"b","values":[1,null,null]}]}"#), 65, 16);
+    let dots: Vec<f64> = d.shapes.iter().filter_map(|s| if let Shape::Dot { x, colour, .. } = s { (*colour == charts::GREY).then_some(*x) } else { None }).collect();
+    let middle = |k: usize| d.areas[k].mark.x + d.areas[k].mark.w / 2.0;
+    assert_eq!(dots, [middle(1), middle(2)]);
+    let p2 = Page::read(&one(r#"{"kind":"bars","stacked":true,"series":[{"name":"a","values":[8,4]},{"name":"b","values":[1,null]}]}"#)).unwrap();
+    let column = |p: &Page, x: usize| letters::draw(p, 40, 14).rows.iter().map(|r| r[x].c).collect::<String>();
+    // One, right over the top of the second bar, and none over the first.
+    let over: Vec<usize> = (4..40).filter(|x| column(&p2, *x).contains('?')).collect();
+    assert!(over.len() == 1 && over[0] > 20 && column(&p2, over[0]).contains("?▃█"), "{}", letters::draw(&p2, 40, 14).plain());
+    // Where that stack is the highest, its number has the sign.
+    assert!(letters::draw(&Page::read(&one(r#"{"kind":"bars","stacked":true,"series":[{"name":"a","values":[8,4]},{"name":"b","values":[null,1]}]}"#)).unwrap(), 40, 14).plain().contains("8?"));
+    assert!(p.charts[0].lacks(1) && !p.charts[0].lacks(0) && !p.charts[0].lacks(2));
+}
+
+#[test]
+fn a_year_of_bars_is_whole_in_letters() {
+    // The highest is on the last day, where a cut would lose it.
+    let days: Vec<String> = (0..365).map(|i| if i == 364 { "900".into() } else { "5".to_string() }).collect();
+    let v = days.join(",");
+    for chart in [format!(r#"{{"kind":"bars","values":[{v}]}}"#), format!(r#"{{"kind":"bars","stacked":true,"series":[{{"name":"a","values":[{v}]}},{{"name":"b","values":[{v}]}}]}}"#)] {
+        let g = letters::draw(&Page::read(&one(&chart)).unwrap(), 65, 16).plain();
+        let top = g.lines().skip(1).position(|l| l.contains(|c: char| ('\u{2801}'..='\u{28ff}').contains(&c)));
+        assert!(top.is_some_and(|t| t < 9), "{g}");
+        assert!(!chart.contains("stacked") && g.contains("900") || chart.contains("stacked") && !g.contains("1,800"), "{g}");
+    }
+}
+
+#[test]
+fn no_row_is_missing_at_the_usual_size() {
+    for n in 1..=40 {
+        let rows: Vec<String> = (0..n).map(|i| format!(r#"{{"name":"r{i}","value":{i}}}"#)).collect();
+        for title in ["", r#""title":"All","#] {
+            let text = format!(r#"{{{title}"charts":[{{"kind":"rows","title":"t","rows":[{}]}}]}}"#, rows.join(","));
+            let (cols, high) = Page::read(&text).unwrap().usual();
+            let (p, d) = drawn(&text, cols, high);
+            assert_eq!(d.areas.len(), n, "of {n} rows, {title}");
+            assert!(letters::draw(&p, cols, high).plain().contains(&format!("r{}", n - 1)));
+        }
+    }
 }

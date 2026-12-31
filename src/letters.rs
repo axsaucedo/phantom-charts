@@ -166,8 +166,10 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
     let room = cols.saturating_sub(x0 + names).max(1);
     // Bars are all as wide as each other, so what is left stays free at the right. Thin ones spread over the whole.
     let slot = (room / n).max(1);
-    let w = if c.kind == Kind::Bars && slot > 1 { slot * n } else { room };
-    let bar = |k: usize| x0 + if n <= room { k * w / n } else { k };
+    // Bars that have no column each are a line, or some would be left out.
+    let stands = c.kind == Kind::Bars && n <= room;
+    let w = if stands && slot > 1 { slot * n } else { room };
+    let bar = |k: usize| x0 + k * w / n;
     // The line of 0 lies between two rows, so that bars go up and down from it. What is worth a cell is the same on both sides.
     let under = if c.low() < 0.0 { ((high as f64 * -c.low() / (c.top() - c.low())).round() as usize).clamp(1, if c.top() > 0.0 { high - 1 } else { high }) } else { 0 };
     let one = if under == 0 { c.top() / high as f64 } else { (-c.low() / under as f64).max(if c.top() > 0.0 { c.top() / (high - under) as f64 } else { 0.0 }) };
@@ -182,7 +184,7 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
         // A bar's end lies in the last cell that it fills.
         y + 1 + if v > 0.0 { down as usize } else { ((down - 1e-9).ceil() as usize).saturating_sub(1) }.min(high - 1)
     };
-    let col_of = |k: usize| if c.kind == Kind::Bars { bar(k) } else { x0 + (k * 2 + 1) * w / (2 * n) };
+    let col_of = |k: usize| if stands { bar(k) } else { x0 + (k * 2 + 1) * w / (2 * n) };
     for (v, s) in marks.iter().zip(&says) {
         for x in 0..w {
             g.set(x0 + x, row_of(*v), Cell { c: '·', ink: FAINT, ground: None });
@@ -190,11 +192,12 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
         g.right(s, x0 - 1, row_of(*v), DIM);
     }
     // Side by side, each bar needs a column and each place a free one. Without that room their numbers are lines.
-    let side = c.kind == Kind::Bars && !c.stacked && slot > c.series.len();
+    let side = stands && !c.stacked && slot > c.series.len();
+    let on = stands && c.stacked;
     if !c.series.is_empty() {
         let mut want = Vec::new();
         for (i, s) in c.series.iter().enumerate() {
-            if c.kind == Kind::Line || !side && !c.stacked {
+            if !side && !on {
                 let v: Values = s.values.iter().enumerate().map(|(k, v)| v.filter(|_| !c.ahead(k))).collect();
                 dots(g, &v, x0, y + 1, w, high, (low, top), s.colour, true);
                 want.push(c.last(s).map_or(y + high, |(_, v)| row_of(v)) as f64);
@@ -203,9 +206,9 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
             }
         }
         for (i, r) in spread(&want, 1.0, (y + 1) as f64, (y + high) as f64).into_iter().enumerate() {
-            g.put(&cut(&called(i, c.kind == Kind::Bars && !side && !c.stacked), names.saturating_sub(1)), cols + 1 - names, r.round() as usize, c.series[i].colour);
+            g.put(&cut(&called(i, c.kind == Kind::Bars && !side && !on), names.saturating_sub(1)), cols + 1 - names, r.round() as usize, c.series[i].colour);
         }
-        if side || c.stacked {
+        if side || on {
             let bw = if side { (slot - 1) / c.series.len() } else { (slot - 1).max(1) };
             for k in (0..n.min(room)).filter(|k| !c.ahead(*k)) {
                 let ink = |s: &Series| if c.now == Some(k) { mix(s.colour, GROUND, 0.35) } else { s.colour };
@@ -215,7 +218,13 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
                     let x = bar(k) + i * bw;
                     match v {
                         None => g.set(x + (bw - 1) / 2, foot, Cell { c: '·', ink: GREY, ground: None }),
-                        Some(v) if *v > 0.0 => stack(g, x, bw, zero, one, parts),
+                        Some(v) if *v > 0.0 => {
+                            stack(g, x, bw, zero, one, parts);
+                            // One of the stack was not counted. A dot would be lost in the line of an axis number.
+                            if c.lacks(k) && row_of(*v) > y + 1 {
+                                g.set(x + (bw - 1) / 2, row_of(*v) - 1, Cell { c: '?', ink: GREY, ground: None });
+                            }
+                        }
                         Some(v) if *v < 0.0 => down(g, x, bw, zero, -v / one, parts[0].1, parts[0].2),
                         Some(_) => g.put(&"▁".repeat(bw), x, foot, mix(parts[0].2, GROUND, 0.5)),
                     }
@@ -224,7 +233,7 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
         }
     }
     let alone = c.series.is_empty();
-    if alone && c.kind == Kind::Line {
+    if alone && !stands {
         dots(g, &c.earlier, x0, y + 1, w, high, (low, top), mix(DIM, GROUND, 0.3), false);
         area(g, c, &c.values, x0, y + 1, w, high, (low, top), c.colour);
         for (k, v) in c.values.iter().enumerate() {
@@ -272,7 +281,8 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
     }
     let bw = if slot > 1 { slot - 1 } else { 1 };
     let one_wide = bw / c.series.len().max(1);
-    if c.kind == Kind::Bars {
+    // A stack that is drawn as lines shows no sum.
+    if c.kind == Kind::Bars && (stands || !c.stacked) {
         if let Some((k, j, v)) = c.lowest() {
             let (s, r) = (c.says_number(v), row_of(v));
             let (first, bw) = if side { (col_of(k) + j * one_wide, one_wide) } else { (col_of(k), bw) };
@@ -285,7 +295,7 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
             }
         }
         if let Some(k) = c.highest() {
-            let s = c.says_number(c.counts()[k].unwrap_or(0.0));
+            let s = c.says_number(c.counts()[k].unwrap_or(0.0)) + if c.lacks(k) { "?" } else { "" };
             // Side by side, it stands over the bar that is the highest.
             let (first, bw) = match c.series.iter().position(|s| side && s.values[k] == c.values[k]) {
                 Some(i) => (col_of(k) + i * one_wide, one_wide),
@@ -302,7 +312,7 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
             }
         }
     }
-    let place = |k: usize| if c.kind == Kind::Bars { (bar(k), bar(k + 1)) } else { (x0 + k * w / n, x0 + (k + 1) * w / n) };
+    let place = |k: usize| if stands { (bar(k), bar(k + 1)) } else { (x0 + k * w / n, x0 + (k + 1) * w / n) };
     let free = |g: &Grid, x: usize, r: usize| matches!(g.rows.get(r).and_then(|l| l.get(x)).map(|c| c.c), Some(' ' | '·' | '╌'));
     for (k, t) in c.target.iter().enumerate() {
         let Some(t) = t else { continue };

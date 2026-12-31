@@ -22,7 +22,11 @@ pub struct Ask {
 impl Ask {
     pub fn page(&self, text: &str) -> Result<Page, String> {
         let (head, lines) = cells(text)?;
-        let column = |name: &String| head.iter().position(|h| h == name).ok_or(format!("there is no column \"{name}\". There are {}", head.join(", ")));
+        let column = |name: &String| match head.iter().filter(|h| *h == name).count() {
+            1 => Ok(head.iter().position(|h| h == name).unwrap_or(0)),
+            0 => Err(format!("there is no column \"{name}\". There are {}", head.join(", "))),
+            n => Err(format!("there are {n} columns \"{name}\". Give each a name of its own")),
+        };
         let x = column(&self.x)?;
         let y = self.y.iter().map(column).collect::<Result<Vec<_>, _>>()?;
         let by = self.by.as_ref().map(column).transpose()?;
@@ -76,7 +80,10 @@ impl Ask {
         let mut spans = Vec::new();
         let mut labels: Vec<String> = places.iter().map(|p| p.to_string()).collect();
         if self.kind != Kind::Rows {
-            let order = match times(&places).map_err(|e| format!("{}: {e}", self.x))? {
+            let order = match times(&places).map_err(|(i, e)| {
+                let line = i.and_then(|i| lines.iter().find(|(_, l)| l[x] == places[i])).map_or(String::new(), |(n, _)| format!("line {n}: "));
+                format!("{line}{}: {e}", self.x)
+            })? {
                 Some(t) => {
                     (labels, spans) = (t.labels, t.spans);
                     t.order
@@ -99,7 +106,8 @@ impl Ask {
         let list = |v: Vec<Json>| Json::List(v);
         let word = |s: &str| Json::Str(s.into());
         let numbers = |v: &Values| list(v.iter().map(|v| v.map_or(Json::Null, Json::Num)).collect());
-        let title = self.title.clone().unwrap_or_else(|| self.y.join(", ") + &self.by.as_ref().map_or(String::new(), |b| format!(" by {b}")));
+        // Those of the table have none already, and none reaches the terminal.
+        let title = self.title.as_ref().map(|t| t.replace(char::is_control, " ")).unwrap_or_else(|| self.y.join(", ") + &self.by.as_ref().map_or(String::new(), |b| format!(" by {b}")));
         let mut chart = vec![("title".to_string(), Json::Str(title))];
         let mut put = |k: &str, v: Json| chart.push((k.into(), v));
         put(
@@ -149,16 +157,33 @@ const STEPS: i64 = 2000;
 const DAY: i64 = 86_400;
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/// None if one of the places is no time. The step is the largest that meets all of them.
-fn times(places: &[&str]) -> Result<Option<Times>, String> {
-    let Some(at) = places.iter().map(|p| time(p)).collect::<Option<Vec<_>>>() else { return Ok(None) };
-    // Months have no even length, so what falls on the same day of each is counted in months.
+/// None if the places are no times. The step is the largest that meets all of them. An error can name its place.
+fn times(places: &[&str]) -> Result<Option<Times>, (Option<usize>, String)> {
+    let all: Vec<Option<i64>> = places.iter().map(|p| time(p)).collect();
+    if let Some(i) = all.iter().position(|t| t.is_none()) {
+        // A day with an hour after it that is written in another way, or a word among times, would turn them all to words.
+        let near = |p: &str| p.get(..10).is_some_and(|d| time(d).is_some()) && matches!(p.as_bytes()[10..], [b'T' | b' ', b'0'..=b'9', b'0'..=b'9', b':', ..]);
+        if let Some(i) = places.iter().position(|p| time(p).is_none() && near(p)) {
+            return Err((Some(i), format!("\"{}\" is a time in a form that is not known. Write it as 2026-12-31T10:00", places[i])));
+        }
+        if all.iter().flatten().count() * 2 > all.len() {
+            return Err((Some(i), format!("\"{}\" is no time, and most of the others are", places[i])));
+        }
+        return Ok(None);
+    }
+    let at: Vec<i64> = all.into_iter().flatten().collect();
+    // Months have no even length, so what falls on the same day of each is counted in months. Where a month is too short for it,
+    // that is its last day.
     let month = |t: i64| {
         let (y, m, d) = date(t.div_euclid(DAY));
         (y * 12 + m - 1, d)
     };
-    let first = month(at[0]);
-    let monthly = at.iter().all(|t| t % DAY == 0 && month(*t).1 == first.1) && at.len() > 1;
+    let the = at.iter().map(|t| month(*t).1).max().unwrap_or(1);
+    let day_in = |v: i64| {
+        let first = |v: i64| days(v.div_euclid(12), v.rem_euclid(12) + 1, 1);
+        first(v) + the.min(first(v + 1) - first(v)) - 1
+    };
+    let monthly = at.iter().all(|t| day_in(month(*t).0) * DAY == *t) && at.len() > 1;
     let n: Vec<i64> = at.iter().map(|t| if monthly { month(*t).0 } else { *t }).collect();
     let (low, high) = n.iter().fold((n[0], n[0]), |(a, b), v| (a.min(*v), b.max(*v)));
     let step = n.iter().fold(0, |mut a, v| {
@@ -169,30 +194,34 @@ fn times(places: &[&str]) -> Result<Option<Times>, String> {
         a
     });
     if at.len() > 1 && step == 0 {
-        return Err("two places are the same time, written in two ways".into());
+        return Err((Some(1), format!("{} is there in two ways", places[1])));
     }
     let steps = if step == 0 { 1 } else { (high - low) / step + 1 };
     if steps > STEPS {
-        return Err(format!("these times have no even step, and would give {steps} places. Round them first, to the hour or the day"));
+        return Err((None, format!("these times have no even step, and would give {steps} places. Round them first, to the hour or the day")));
     }
     let mut order = vec![None; steps as usize];
     for (i, v) in n.iter().enumerate() {
         let to = &mut order[if step == 0 { 0 } else { (v - low) / step } as usize];
         if to.replace(i).is_some() {
-            return Err(format!("{} is there in two ways", places[i]));
+            return Err((Some(i), format!("{} is there in two ways", places[i])));
         }
     }
     let whole = at.iter().all(|t| t % DAY == 0);
+    // Over a year, a day and a month come again.
+    let ends = [low, high].map(|v| if monthly { day_in(v) } else { v.div_euclid(DAY) });
+    let long = ends[1] - ends[0] >= 365 || monthly && high - low >= 12;
     let (mut labels, mut spans) = (Vec::new(), Vec::new());
     for k in 0..steps {
         let v = low + k * step;
-        let t = if monthly { days(v.div_euclid(12), v.rem_euclid(12) + 1, first.1) * DAY } else { v };
+        let t = if monthly { day_in(v) * DAY } else { v };
         let ((y, m, d), s) = (date(t.div_euclid(DAY)), t.rem_euclid(DAY));
         let name = MONTHS[m as usize - 1];
         let clock = format!("{:02}:{:02}", s / 3600, s / 60 % 60) + &if s % 60 > 0 { format!(":{:02}", s % 60) } else { String::new() };
-        labels.push(match (monthly && first.1 == 1, whole || s == 0) {
-            (true, _) if m == 1 || k == 0 => format!("{name} {y}"),
+        labels.push(match (monthly && the == 1, whole || s == 0) {
+            (true, _) if m == 1 || k == 0 || long => format!("{name} {y}"),
             (true, _) => name.into(),
+            (_, true) if long => format!("{d} {name} {y}"),
             (_, true) => format!("{d} {name}"),
             _ => clock.clone(),
         });

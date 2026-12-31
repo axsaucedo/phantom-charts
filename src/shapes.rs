@@ -438,7 +438,7 @@ impl Drawer<'_> {
         let (px, py) = (|k: usize| x0 + (k as f64 + 0.5) * slot, |v: f64| y1 - under - (v - c.low()) / (c.top() - c.low()) * all);
         // What stands on 0, or on the foot of an axis that begins elsewhere. There a fill would say how much, so a line has none.
         let zero = py(0f64.clamp(c.low(), c.top()));
-        let cover = if c.from.is_some_and(|f| f != 0.0) { 0.0 } else { 0.42 };
+        let cover = if c.low() > 0.0 || c.top() < 0.0 { 0.0 } else { 0.42 };
         for (a, b) in &c.rest {
             self.fill(x0 + *a as f64 * slot, y0, (b - a) as f64 * slot, y1 - y0, 0.0, Fill::One([0, 0, 0, 0x50]));
         }
@@ -497,10 +497,13 @@ impl Drawer<'_> {
                 if c.stacked && c.values[k].is_some_and(|v| v > 0.0) {
                     let parts: Vec<_> = c.series.iter().rev().map(|s| (s.values[k].unwrap_or(0.0), mix(GROUND, s.colour, see))).collect();
                     self.stack(px(k) - bw / 2.0, zero, bw, round, c.values[k].unwrap_or(0.0), &parts, &py);
+                    if c.lacks(k) {
+                        self.out.shapes.push(Shape::Dot { x: px(k), y: c.values[k].map_or(zero, py) - 9.0, r: 3.0, colour: GREY });
+                    }
                     continue;
                 }
                 for (j, s) in c.series.iter().enumerate().filter(|(j, _)| !c.stacked || *j == 0) {
-                    let (x, bw) = (px(k) - wide / 2.0 + one * j as f64, if one > 6.0 { one - 2.0 } else { one });
+                    let (x, bw) = (px(k) - wide / 2.0 + one * j as f64, if one > 6.0 && !c.stacked { one - 2.0 } else { one });
                     match if c.stacked { c.values[k] } else { s.values[k] } {
                         None => self.out.shapes.push(Shape::Dot { x: x + bw / 2.0, y: zero - 9.0, r: 3.0, colour: GREY }),
                         Some(v) if v > 0.0 => {
@@ -560,7 +563,7 @@ impl Drawer<'_> {
                 // Side by side, it stands over the bar that is the highest.
                 let which = c.series.iter().position(|s| !c.stacked && s.values[k] == Some(v));
                 let x = which.map_or(px(k), |j| px(k) - wide / 2.0 + one * (j as f64 + 0.5));
-                self.text(&c.says_number(c.counts()[k].unwrap_or(0.0)), x, py(v) - 27.0, 20.0, true, INK, Align::Centre, 1e6);
+                self.text(&c.says_number(c.counts()[k].unwrap_or(0.0)), x, py(v) - if c.lacks(k) { 38.0 } else { 27.0 }, 20.0, true, INK, Align::Centre, 1e6);
             }
         }
         self.target(c, slot, x0, x1, &py);

@@ -75,7 +75,7 @@ Commits an hour               darker: fixes, grey: the day before
 
 ## How it is checked
 
-- `make test` runs 36 tests in Rust and 12 checks in a terminal that is played. They hold that every bar, point and row stands where its number says, that nothing leaves its card from 40 to 169 columns, that the letters show the same peaks and numbers, that new numbers show by themselves, and that 95 of 100 marks follow the pointer within 50 ms. It needs Python with Pillow.
+- `make test` runs 43 tests in Rust and 12 checks in a terminal that is played. They hold that every bar, point and row stands where its number says, that nothing leaves its card from 40 to 169 columns, that the letters show the same peaks and numbers, that new numbers show by themselves, and that 95 of 100 marks follow the pointer within 50 ms. It needs Python with Pillow.
 - `make test-ph` does it inside a ph of its own, and also prints a page, scrolls it away and back, and shows a saved one with `cat`.
 - `make test-all` runs all of these, and `make lint` lets no warning of clippy and no other format through. Both have to be green before a merge.
 

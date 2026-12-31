@@ -86,9 +86,21 @@ fn run(args: Vec<String>) -> Result<(), String> {
         let columns = charts::table::columns(&text_of(f)?)?.join(", ");
         return Err(format!("say what to draw, as in charts {f} --line X Y. Its columns are {columns}"));
     }
+    // A file that comes last is taken as a column, and the program would wait for standard input without a word.
+    if let Some((kind, f)) = ask.as_ref().filter(|_| file.is_none()).and_then(|a| Some((a.kind, a.y.last()?))).filter(|(_, f)| f.contains('.') && std::path::Path::new(f).is_file()) {
+        let word = if kind == Kind::Rows {
+            "rows"
+        } else if kind == Kind::Bars {
+            "bars"
+        } else {
+            "line"
+        };
+        return Err(format!("{f} is a file, and has to come first: charts {f} --{word} X Y"));
+    }
     let read = move |text: &str| ask.as_ref().map_or_else(|| Page::read(text), |a| a.page(text));
     let mut out = std::io::stdout();
     let shows = out.is_terminal() && cfg!(target_os = "macos") && (std::env::var("TERM_PROGRAM").is_ok_and(|t| t == "ghostty") || std::env::var_os("PH_PANE").is_some());
+    let by_itself = mode.is_empty();
     let mode = match mode {
         "" if shows => "picture",
         "" => "letters",
@@ -107,16 +119,13 @@ fn run(args: Vec<String>) -> Result<(), String> {
         None => std::io::stdin().read_to_string(&mut text).map(|_| ()).map_err(|e| format!("standard input: {e}"))?,
     }
     let page = read(&text)?;
-    // A chart alone is not as high as a page.
-    let usual = match &page.charts[..] {
-        [c] if c.kind == Kind::Rows => (65, c.rows.len().clamp(3, 57) + 3),
-        [c] if matches!(c.kind, Kind::Line | Kind::Bars) => (65, 16),
-        _ => (65, 47),
-    };
+    let usual = page.usual();
     let give = |out: &mut std::io::Stdout, b: &[u8]| match out.write_all(b).and_then(|_| out.flush()) {
         Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e.to_string()),
         _ => Ok(()),
     };
+    // More rows than a picture in a terminal can have come as letters, unless a picture was asked for.
+    let mode = if by_itself && mode == "picture" && size.is_none() && usual.1 > MARKS.len() { "letters" } else { mode };
     if mode == "letters" {
         let (cols, rows) = cells(size.unwrap_or(usual), mode)?;
         let g = letters::draw(&page, cols, rows);

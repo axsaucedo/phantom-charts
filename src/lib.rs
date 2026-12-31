@@ -105,6 +105,17 @@ impl Page {
         Page::from(&json::parse(text)?)
     }
 
+    /// How many columns and rows it takes if nobody says. A chart alone is not as high as a page, and one of rows has room for all
+    /// of them: 37 pixels each, and those around them.
+    pub fn usual(&self) -> (usize, usize) {
+        let head = if self.title.is_empty() && self.note.is_empty() { 90 } else { 132 };
+        match &self.charts[..] {
+            [c] if c.kind == Kind::Rows => (65, (head + 37 * c.rows.len()).div_ceil(33).max(6)),
+            [c] if matches!(c.kind, Kind::Line | Kind::Bars) => (65, 16),
+            _ => (65, 47),
+        }
+    }
+
     fn from(j: &Json) -> Result<Page, String> {
         let m = Map::of(j, "the page")?;
         m.only(&["title", "note", "charts"])?;
@@ -315,6 +326,11 @@ impl Chart {
         let rows = self.rows.iter().flat_map(|r| [Some(r.value), r.earlier]).flatten();
         let wide = if self.kind == Kind::Rows { rows.fold(0.0, |m: f64, v| m.max(v.abs())) } else { self.top() - self.low() };
         digits(v, if wide > 1.0 || wide <= 0.0 { 1 } else { (3.0 - wide.log10().ceil()).min(12.0) as usize })
+    }
+
+    /// A stack in which one was not counted, so that its height is not the whole.
+    pub fn lacks(&self, i: usize) -> bool {
+        self.stacked && self.values[i].is_some() && self.series.iter().any(|s| s.values[i].is_none())
     }
 
     /// Lies after the value that is not finished yet.

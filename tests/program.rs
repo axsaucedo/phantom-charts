@@ -65,6 +65,7 @@ fn wrong_input_gives_one_line_and_no_picture() {
         (&[times], format!("charts: say what to draw, as in charts {times} --line X Y. Its columns are day, service, ms\n")),
         (&[times, "--line", "day"], "charts: --line needs two columns, as in charts times.csv --line day ms\n".into()),
         (&[times, "--by", "service"], "charts: --by, --stacked, --title, --from and --to go with --line, --bars or --rows\n".into()),
+        (&["--line", "day", "ms", times], format!("charts: {times} is a file, and has to come first: charts {times} --line X Y\n")),
         (&["a.json", "b.json"], "charts: one file at a time, and \"b.json\" is the second\n".into()),
         (&["--live"], "charts: --live needs a file, which it follows\n".into()),
         (&["--pgn"], "charts: \"--pgn\" is unknown, see charts --help\n".into()),
@@ -97,4 +98,13 @@ fn a_file_is_named_or_comes_on_standard_input() {
     let s = same(&[&[there("times.csv").as_str()], &named[..]].concat(), &named, include_str!("../examples/times.csv"));
     assert!(s.starts_with("Response time, ms\n") && s.lines().count() == 16 && !s.contains('\x1b'), "{s}");
     assert!(["search 396", "checkout 329", "login 120"].iter().all(|n| s.lines().any(|l| l.ends_with(n))), "{s}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_chart_of_rows_takes_the_size_that_it_needs() {
+    let to = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("rows.png");
+    let rows: String = (0..10).map(|i| format!("r{i},{}\n", i + 1)).collect();
+    let marks = String::from_utf8(charts(&["--rows", "name", "size", "--png", to.to_str().unwrap()], &format!("name,size\n{rows}")).stdout).unwrap();
+    assert_eq!(marks.matches("\"index\":").count(), 10);
 }
