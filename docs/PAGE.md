@@ -52,7 +52,8 @@ target/release/charts examples/times.csv --line day ms --by service --title "Res
 - **Commas, tabs or semicolons** stand between the cells, and a cell in quotes can hold them. Numbers have a point, and no comma.
 - **An empty cell,** `null` or `NA` was not counted. So was a place that one name has and another has not.
 - **Nothing is added up.** The same place twice for one name is an error with its line, since adding, the average and the last one give different charts.
-- The places stand in the order of the file.
+- **Times** such as `2026-12-31`, `2026-12` or `2026-12-31T10:00` stand at their true distance, in their order. A day, a week, a month or an hour that is missing between two others is a gap. So weekends break a line that has none. Times without an even step, such as those of a log, have to be rounded first.
+- **Numbers** go up from left to right and stand evenly. Other places stand in the order of the file.
 
 `--letters`, `--png`, `--picture` and `--live` go with it as with a page.
 

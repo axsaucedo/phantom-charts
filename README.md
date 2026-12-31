@@ -39,11 +39,13 @@ target/release/charts page.json --png page.png --size 1040x500 --ground "#0d0718
 - **Kinds:** a large number with its curve, smaller numbers, bars, a line, and rows with names. On them a target, an earlier time, a darker part, a second one on top of it, hours of rest, and a value that is not finished yet.
 - **Several with a name each:** up to 7 lines in one chart, or bars side by side or on each other.
 - **Not counted is not zero.** `null` is a gap, and 0 stands on the ground line.
+- **Below 0,** bars go down and rows to the left. A line can have an axis of its own, such as from 0.9 to 1.
+- **A day that is missing in a CSV file is a gap,** as is a week, a month or an hour.
 - **Letters are drawn from the numbers,** not from the picture, so labels and peaks stay readable. Into a pipe or a file you get plain ones, which a program can read too.
 - **For other programs:** `--png` writes a picture with light text on a clear ground, for a dark page or with `--ground`, and prints where each bar, point and row is, as JSON. A page takes about 50 ms.
 - **For Rust:** the library `charts` gives you the shapes or the letters, and its code uses no other crate. Only the program does, to paint, and on a Mac cargo builds those crates too. Put `phantom-charts = "0.1"` into your `Cargo.toml`, and begin with `charts::Page::read`.
 
-[PAGE.md](docs/PAGE.md) describes the JSON. [day.json](examples/day.json), [month.json](examples/month.json), [week.json](examples/week.json) and [named.json](examples/named.json) can be copied. All their numbers are made up.
+[PAGE.md](docs/PAGE.md) describes the JSON. [day.json](examples/day.json), [month.json](examples/month.json), [week.json](examples/week.json), [named.json](examples/named.json) and [below.json](examples/below.json) can be copied. All their numbers are made up.
 
 ## In letters
 

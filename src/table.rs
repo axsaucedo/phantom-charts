@@ -72,6 +72,29 @@ impl Ask {
         for s in &mut series {
             s.1.resize(places.len(), None);
         }
+        // Times and numbers go up from left to right, whatever the order of the file.
+        let mut spans = Vec::new();
+        let mut labels: Vec<String> = places.iter().map(|p| p.to_string()).collect();
+        if self.kind != Kind::Rows {
+            let order = match times(&places).map_err(|e| format!("{}: {e}", self.x))? {
+                Some(t) => {
+                    (labels, spans) = (t.labels, t.spans);
+                    t.order
+                }
+                None => match places.iter().map(|p| p.parse::<f64>().ok().filter(|v| v.is_finite())).collect::<Option<Vec<f64>>>() {
+                    Some(v) => {
+                        let mut order: Vec<usize> = (0..v.len()).collect();
+                        order.sort_by(|a, b| v[*a].total_cmp(&v[*b]));
+                        labels = order.iter().map(|i| places[*i].to_string()).collect();
+                        order.into_iter().map(Some).collect()
+                    }
+                    None => (0..places.len()).map(Some).collect(),
+                },
+            };
+            for s in &mut series {
+                s.1 = order.iter().map(|i| i.and_then(|i| s.1[i])).collect();
+            }
+        }
         // From here on it is a page as any other, with the same checks.
         let list = |v: Vec<Json>| Json::List(v);
         let word = |s: &str| Json::Str(s.into());
@@ -94,7 +117,8 @@ impl Ask {
             let row = |(name, v): (&&str, &Option<f64>)| v.map(|v| Json::Map(vec![("name".into(), word(name)), ("value".into(), Json::Num(v))])).ok_or(format!("{name} has no number"));
             put("rows", list(places.iter().zip(&series[0].1).map(row).collect::<Result<_, _>>()?));
         } else {
-            put("labels", list(places.iter().map(|p| word(p)).collect()));
+            put("labels", list(labels.iter().map(|p| word(p)).collect()));
+            put("spans", list(spans.iter().map(|p| word(p)).collect()));
             if by.is_none() && y.len() == 1 {
                 put("values", numbers(&series[0].1));
             } else {
@@ -111,6 +135,113 @@ impl Ask {
         }
         Page::from(&Json::Map(vec![("charts".into(), list(vec![Json::Map(chart)]))]))
     }
+}
+
+/// Places that are times: each step from the first to the last, with the place in the file that it has, or none.
+struct Times {
+    order: Vec<Option<usize>>,
+    labels: Vec<String>,
+    spans: Vec<String>,
+}
+
+/// More steps than this are no chart, and most often times that were not rounded.
+const STEPS: i64 = 2000;
+const DAY: i64 = 86_400;
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// None if one of the places is no time. The step is the largest that meets all of them.
+fn times(places: &[&str]) -> Result<Option<Times>, String> {
+    let Some(at) = places.iter().map(|p| time(p)).collect::<Option<Vec<_>>>() else { return Ok(None) };
+    // Months have no even length, so what falls on the same day of each is counted in months.
+    let month = |t: i64| {
+        let (y, m, d) = date(t.div_euclid(DAY));
+        (y * 12 + m - 1, d)
+    };
+    let first = month(at[0]);
+    let monthly = at.iter().all(|t| t % DAY == 0 && month(*t).1 == first.1) && at.len() > 1;
+    let n: Vec<i64> = at.iter().map(|t| if monthly { month(*t).0 } else { *t }).collect();
+    let (low, high) = n.iter().fold((n[0], n[0]), |(a, b), v| (a.min(*v), b.max(*v)));
+    let step = n.iter().fold(0, |mut a, v| {
+        let mut b = v - low;
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a
+    });
+    if at.len() > 1 && step == 0 {
+        return Err("two places are the same time, written in two ways".into());
+    }
+    let steps = if step == 0 { 1 } else { (high - low) / step + 1 };
+    if steps > STEPS {
+        return Err(format!("these times have no even step, and would give {steps} places. Round them first, to the hour or the day"));
+    }
+    let mut order = vec![None; steps as usize];
+    for (i, v) in n.iter().enumerate() {
+        let to = &mut order[if step == 0 { 0 } else { (v - low) / step } as usize];
+        if to.replace(i).is_some() {
+            return Err(format!("{} is there in two ways", places[i]));
+        }
+    }
+    let whole = at.iter().all(|t| t % DAY == 0);
+    let (mut labels, mut spans) = (Vec::new(), Vec::new());
+    for k in 0..steps {
+        let v = low + k * step;
+        let t = if monthly { days(v.div_euclid(12), v.rem_euclid(12) + 1, first.1) * DAY } else { v };
+        let ((y, m, d), s) = (date(t.div_euclid(DAY)), t.rem_euclid(DAY));
+        let name = MONTHS[m as usize - 1];
+        let clock = format!("{:02}:{:02}", s / 3600, s / 60 % 60) + &if s % 60 > 0 { format!(":{:02}", s % 60) } else { String::new() };
+        labels.push(match (monthly && first.1 == 1, whole || s == 0) {
+            (true, _) if m == 1 || k == 0 => format!("{name} {y}"),
+            (true, _) => name.into(),
+            (_, true) => format!("{d} {name}"),
+            _ => clock.clone(),
+        });
+        spans.push(if whole { format!("{d} {name} {y}") } else { format!("{d} {name} {y}, {clock}") });
+    }
+    Ok(Some(Times { order, labels, spans }))
+}
+
+/// 2026-12, 2026-12-31, or that with a time as in 2026-12-31T10:00 or 2026-12-31 10:00:30Z, in seconds since 1970.
+fn time(s: &str) -> Option<i64> {
+    let (day, clock) = match s.trim_end_matches('Z').split_once(['T', ' ']) {
+        Some((d, c)) => (d, c),
+        None => (s, "00:00"),
+    };
+    let numbers = |s: &str, between: char, long: &[usize]| -> Option<Vec<i64>> {
+        let parts: Vec<&str> = s.split(between).collect();
+        let fits = parts.len() <= long.len() && parts.iter().zip(long).all(|(p, n)| p.len() == *n && p.bytes().all(|b| b.is_ascii_digit()));
+        if fits { parts.iter().map(|p| p.parse().ok()).collect() } else { None }
+    };
+    let (y, m, d) = match numbers(day, '-', &[4, 2, 2])?[..] {
+        [y, m] => (y, m, 1),
+        [y, m, d] => (y, m, d),
+        _ => return None,
+    };
+    let (h, min, sec) = match numbers(clock, ':', &[2, 2, 2])?[..] {
+        [h, min] => (h, min, 0),
+        [h, min, sec] => (h, min, sec),
+        _ => return None,
+    };
+    let n = days(y, m, d);
+    // The 31st of April is no day.
+    (date(n) == (y, m, d) && h < 24 && min < 60 && sec < 60).then_some(n * DAY + h * 3600 + min * 60 + sec)
+}
+
+/// Days since 1970, and back. The year begins in March here, so that the day of the leap year is its last.
+fn days(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m < 3 { y - 1 } else { y };
+    y * 365 + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (153 * ((m + 9) % 12) + 2) / 5 + d - 1 - 719_468
+}
+
+fn date(n: i64) -> (i64, i64, i64) {
+    let n = n + 719_468;
+    // 400 years always have as many days. In them: the days, the years, and the day of the year.
+    let (era, e) = (n.div_euclid(146_097), n.rem_euclid(146_097));
+    let y = (e - e / 1460 + e / 36_524 - e / 146_096) / 365;
+    let of = e - (365 * y + y / 4 - y / 100);
+    let m = (5 * of + 2) / 153;
+    let month = if m < 10 { m + 3 } else { m - 9 };
+    (era * 400 + y + (month < 3) as i64, month, of - (153 * m + 2) / 5 + 1)
 }
 
 /// The names of the columns.

@@ -77,3 +77,42 @@ fn a_wrong_table_is_named_with_its_line() {
     let many: String = (0..8).map(|i| format!("Mon,n{i},1\n")).collect();
     wrong(&Ask { by: Some("who".into()), ..a }, &format!("day,who,ms\n{many}"), "a chart shows 7 at most");
 }
+
+/// The labels, the names for the pointer, and the numbers of a line.
+fn line(places: &[&str]) -> (String, Vec<String>, charts::Values) {
+    let text: String = places.iter().enumerate().map(|(i, p)| format!("{p},{i}\n")).collect();
+    let c = ask(Kind::Line, "t", &["n"]).page(&format!("t,n\n{text}")).unwrap().charts.remove(0);
+    (c.labels.join("|"), c.spans, c.values)
+}
+
+#[test]
+fn a_day_that_is_not_there_is_a_gap() {
+    // Over the end of a year with a leap day after it, and in no order.
+    let (labels, spans, values) = line(&["2027-12-31", "2027-12-30", "2028-01-02"]);
+    assert_eq!((labels.as_str(), values), ("30 Dec|31 Dec|1 Jan|2 Jan", vec![Some(1.0), Some(0.0), None, Some(2.0)]));
+    assert_eq!(spans[2], "1 Jan 2028");
+    assert_eq!(line(&["2028-02-28", "2028-03-01", "2028-03-02"]).0, "28 Feb|29 Feb|1 Mar|2 Mar");
+    assert_eq!(line(&["1969-12-31", "1970-01-01"]).0, "31 Dec|1 Jan");
+    // Weeks have a place each and not seven.
+    assert_eq!(line(&["2026-12-07", "2026-12-14", "2026-12-28"]).0, "7 Dec|14 Dec|21 Dec|28 Dec");
+    // Months are not of one length.
+    let (labels, _, values) = line(&["2026-11", "2026-12", "2027-01", "2027-03"]);
+    assert_eq!((labels.as_str(), values[3]), ("Nov 2026|Dec|Jan 2027|Feb|Mar", None));
+    assert_eq!(line(&["2026-01-15", "2026-02-15", "2026-03-15"]).0, "15 Jan|15 Feb|15 Mar");
+    let (labels, spans, values) = line(&["2026-12-30T22:00", "2026-12-30T23:00:00Z", "2026-12-31 01:00"]);
+    assert_eq!((labels.as_str(), values[2], spans[3].as_str()), ("22:00|23:00|31 Dec|01:00", None, "31 Dec 2026, 01:00"));
+    assert_eq!(line(&["2026-12-30"]).0, "30 Dec");
+}
+
+#[test]
+fn what_is_no_time_keeps_its_words() {
+    assert_eq!(line(&["2026-04-31", "2026-04-02"]).0, "2026-04-31|2026-04-02", "April has 30 days");
+    assert_eq!(line(&["2026-12-30", "today"]).0, "2026-12-30|today");
+    // Numbers go up, so that no line goes back.
+    let a = Ask { by: Some("who".into()), ..ask(Kind::Line, "step", &["n"]) };
+    let c = a.page("step,who,n\n1,a,5\n10,a,6\n2,b,7\n").unwrap().charts.remove(0);
+    assert_eq!((c.labels.join("|").as_str(), &c.series[1].values), ("1|2|10", &vec![None, Some(7.0), None]));
+    let a = ask(Kind::Line, "t", &["n"]);
+    wrong(&a, "t,n\n2026-12-30T10:00:01,1\n2026-12-31T11:07:13,2\n2026-12-31T11:07:14,3\n", "t: these times have no even step, and would give");
+    wrong(&a, "t,n\n2026-12-30,1\n2026-12-30T00:00,2\n", "in two ways");
+}
