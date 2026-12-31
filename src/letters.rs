@@ -167,6 +167,8 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
     // An axis that begins above 0, or ends under it, has no such line.
     let (low, top) = if c.low() > 0.0 || c.top() < 0.0 { (c.low(), c.top()) } else { (low, top) };
     let zero = y + high - under;
+    // For a mark on it, which stays under the title where all numbers are under 0.
+    let foot = zero.max(y + 1);
     let row_of = |v: f64| {
         let down = (1.0 - (v - low) / (top - low)) * high as f64;
         // A bar's end lies in the last cell that it fills.
@@ -204,10 +206,10 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
                 for (i, (v, parts)) in bars.iter().enumerate() {
                     let x = bar(k) + i * bw;
                     match v {
-                        None => g.set(x + (bw - 1) / 2, zero, Cell { c: '·', ink: GREY, ground: None }),
+                        None => g.set(x + (bw - 1) / 2, foot, Cell { c: '·', ink: GREY, ground: None }),
                         Some(v) if *v > 0.0 => stack(g, x, bw, zero, one, parts),
                         Some(v) if *v < 0.0 => down(g, x, bw, zero, -v / one, parts[0].1, parts[0].2),
-                        Some(_) => g.put(&"▁".repeat(bw), x, zero, mix(parts[0].2, GROUND, 0.5)),
+                        Some(_) => g.put(&"▁".repeat(bw), x, foot, mix(parts[0].2, GROUND, 0.5)),
                     }
                 }
             }
@@ -219,7 +221,7 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
         area(g, c, &c.values, x0, y + 1, w, high, (low, top), c.colour);
         for (k, v) in c.values.iter().enumerate() {
             if v.is_none() && !c.ahead(k) {
-                g.set(col_of(k), zero, Cell { c: '·', ink: GREY, ground: None });
+                g.set(col_of(k), foot, Cell { c: '·', ink: GREY, ground: None });
             }
         }
     } else if alone {
@@ -237,14 +239,14 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
                     let parts = [(foot, '█', 2), (second, '▒', 1), (left, '░', 0)].map(|(much, c, i)| (much, c, ink, mix(GROUND, ink, SHADES[i])));
                     stack(g, x, bw, zero, one, &parts);
                 }
-                None => g.set(x + (bw - 1) / 2, zero, Cell { c: '·', ink: GREY, ground: None }),
+                None => g.set(x + (bw - 1) / 2, foot, Cell { c: '·', ink: GREY, ground: None }),
                 Some(v) if v < 0.0 => down(g, x, bw, zero, -v / one, '█', if c.now == Some(k) { mix(c.colour, GROUND, 0.5) } else { c.colour }),
                 Some(v) => {
                     let ink = if c.now == Some(k) { mix(c.colour, GROUND, 0.5) } else { c.colour };
                     let (e, p) = (eighths(v), eighths(c.part.get(k).copied().flatten().unwrap_or(0.0)).min(eighths(v)));
                     for b in 0..bw {
                         if e == 0 {
-                            g.set(x + b, zero, Cell { c: '▁', ink: mix(ink, GROUND, 0.5), ground: None });
+                            g.set(x + b, foot, Cell { c: '▁', ink: mix(ink, GROUND, 0.5), ground: None });
                         }
                         for r in 0..e.div_ceil(8) {
                             let (all, foot) = ((e - r * 8).min(8), p.saturating_sub(r * 8).min(8));
@@ -263,7 +265,7 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
     let bw = if slot > 1 { slot - 1 } else { 1 };
     if c.kind == Kind::Bars && (alone || side || c.stacked) {
         if let Some((k, j, v)) = c.lowest() {
-            let (s, r) = (number(v), row_of(v));
+            let (s, r) = (c.says_number(v), row_of(v));
             let (first, bw) = if side { (col_of(k) + j * (bw / c.series.len()), bw / c.series.len()) } else { (col_of(k), bw) };
             let long = s.chars().count();
             // Under it, or beside its end where only the labels are below.
