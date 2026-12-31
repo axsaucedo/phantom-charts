@@ -83,6 +83,9 @@ pub struct Chart {
     pub rest: Vec<(usize, usize)>,
     /// The value that is not finished yet. What comes after it lies ahead.
     pub now: Option<usize>,
+    /// Where the axis begins and ends, if not at 0 and at the highest.
+    pub from: Option<f64>,
+    pub to: Option<f64>,
     /// A large or a smaller number as it is written, what follows it, and the lines under it.
     pub value: String,
     pub of: String,
@@ -127,9 +130,30 @@ impl Chart {
         m.only(match kind {
             Kind::Large => &["kind", "title", "colour", "unit", "values", "labels", "spans", "value", "of", "under", "now"],
             Kind::Number => &["kind", "title", "colour", "value", "of", "under"],
-            Kind::Line | Kind::Bars => {
-                &["kind", "title", "note", "colour", "unit", "values", "labels", "spans", "target", "target_name", "earlier", "earlier_name", "part", "part_name", "second", "second_name", "rest", "now", "series", "stacked"]
-            }
+            Kind::Line | Kind::Bars => &[
+                "kind",
+                "title",
+                "note",
+                "colour",
+                "unit",
+                "values",
+                "labels",
+                "spans",
+                "target",
+                "target_name",
+                "earlier",
+                "earlier_name",
+                "part",
+                "part_name",
+                "second",
+                "second_name",
+                "rest",
+                "now",
+                "series",
+                "stacked",
+                "from",
+                "to",
+            ],
             Kind::Rows => &["kind", "title", "note", "colour", "unit", "rows", "earlier_name"],
         })?;
         let series = m.series()?;
@@ -192,7 +216,16 @@ impl Chart {
             }
         }
         let or = |s: String, d: &str| if s.is_empty() { d.to_string() } else { s };
-        Ok(Chart {
+        let (from, to) = (m.number("from")?, m.number("to")?);
+        if kind == Kind::Bars && (from.is_some_and(|f| f > 0.0) || to.is_some_and(|t| t < 0.0)) {
+            return Err(format!("{whose}: a bar stands on 0, so from is at most 0 and to at least 0. A line can begin elsewhere"));
+        }
+        if let (Some(f), Some(t)) = (from, to)
+            && f >= t
+        {
+            return Err(format!("{whose}: from is {f} and to is {t}"));
+        }
+        let chart = Chart {
             kind,
             title: m.text("title")?,
             note: m.text("note")?,
@@ -217,18 +250,26 @@ impl Chart {
             values,
             series,
             stacked,
-        })
+            from,
+            to,
+        };
+        // One that is cut off would look like another number.
+        match chart.drawn().find(|v| from.is_some_and(|f| *v < f) || to.is_some_and(|t| *v > t)) {
+            Some(v) => Err(format!("{whose}: {v} lies outside of from and to")),
+            None => Ok(chart),
+        }
     }
 
     /// The highest that has to fit, of all that is drawn. Always more than `low`.
     pub fn top(&self) -> f64 {
-        let all = self.drawn().fold(0.0, f64::max);
-        if all > 0.0 || self.low() < 0.0 { all } else { 1.0 }
+        let low = self.low();
+        let all = self.to.unwrap_or_else(|| self.drawn().fold(if self.from.is_some() { low } else { 0.0 }, f64::max));
+        if all > low { all } else { low + 1.0 }
     }
 
-    /// The lowest that has to fit: 0, or less.
+    /// The lowest that has to fit: 0 or less, or where the axis begins.
     pub fn low(&self) -> f64 {
-        self.drawn().fold(0.0, f64::min)
+        self.from.unwrap_or_else(|| self.drawn().fold(0.0, f64::min))
     }
 
     fn drawn(&self) -> impl Iterator<Item = f64> + '_ {
@@ -263,9 +304,16 @@ impl Chart {
     /// What stands beside several: the name, and at a line its last number.
     pub fn called(&self, s: &Series) -> String {
         match self.last(s).filter(|_| self.kind == Kind::Line) {
-            Some((_, v)) => format!("{} {}", s.name, number(v)),
+            Some((_, v)) => format!("{} {}", s.name, self.says_number(v)),
             None => s.name.clone(),
         }
+    }
+
+    /// A number of this chart as it is written: 6.1, but 0.912 where all lies within 1.
+    pub fn says_number(&self, v: f64) -> String {
+        let rows = self.rows.iter().flat_map(|r| [Some(r.value), r.earlier]).flatten();
+        let wide = if self.kind == Kind::Rows { rows.fold(0.0, |m: f64, v| m.max(v.abs())) } else { self.top() - self.low() };
+        digits(v, if wide > 1.0 || wide <= 0.0 { 1 } else { (3.0 - wide.log10().ceil()).min(12.0) as usize })
     }
 
     /// Lies after the value that is not finished yet.
@@ -334,12 +382,26 @@ pub(crate) fn spread(want: &[f64], gap: f64, from: f64, to: f64) -> Vec<f64> {
 
 /// 1234 is 1,234, and 6.13 is 6.1.
 pub fn number(v: f64) -> String {
+    digits(v, 1)
+}
+
+/// The numbers beside an axis, with as many digits as tell them apart.
+pub fn beside(ticks: &[f64]) -> Vec<String> {
+    let step = ticks.get(1).map_or(1.0, |t| t - ticks[0]);
+    ticks.iter().map(|t| digits(*t, (-(step * 1.001).log10().floor()).clamp(1.0, 12.0) as usize)).collect()
+}
+
+/// With so many digits after the point at most, and no 0 at their end.
+pub fn digits(v: f64, most: usize) -> String {
     if v < 0.0 {
-        let n = number(-v);
+        let n = digits(-v, most);
         return if n == "0" { n } else { format!("-{n}") };
     }
-    let r = (v * 10.0).round() / 10.0;
-    let whole = format!("{}", r.trunc() as i64);
+    let ten = 10f64.powi(most as i32);
+    // Rounded first, since a half goes up. What is too large for that has no digits there anyway.
+    let written = format!("{:.most$}", if v < 1e15 / ten { (v * ten).round() / ten } else { v });
+    let (whole, after) = written.split_once('.').unwrap_or((&written, ""));
+    let after = after.trim_end_matches('0');
     let mut out = String::new();
     for (i, c) in whole.chars().enumerate() {
         if i > 0 && (whole.len() - i) % 3 == 0 {
@@ -347,7 +409,7 @@ pub fn number(v: f64) -> String {
         }
         out.push(c);
     }
-    if r.fract() == 0.0 { out } else { format!("{out}.{}", (r.fract() * 10.0).round() as i64) }
+    if after.is_empty() { out } else { format!("{out}.{after}") }
 }
 
 /// Round steps up to `most`: 1, 2 or 5 times a power of ten, at most so many of them.
@@ -372,7 +434,7 @@ pub fn fade(c: Colour, a: f64) -> Colour {
 }
 
 /// What can be under 0. A part of a bar can't, nor can a place.
-const BELOW: [&str; 4] = ["values", "value", "earlier", "target"];
+const BELOW: [&str; 6] = ["values", "value", "earlier", "target", "from", "to"];
 
 /// One object of the JSON, with whose it is for the errors.
 struct Map<'a> {
@@ -471,7 +533,8 @@ impl Map<'_> {
         let one = |v: &Json| match v {
             Json::Str(s) => Ok(s.clone()),
             Json::Null => Ok(String::new()),
-            Json::Num(v) => Ok(number(*v)),
+            // A year has no comma, and 0.25 stays what it is.
+            Json::Num(v) => Ok(v.to_string()),
             _ => Err(format!("{}: {k} has something that is not a text", self.whose)),
         };
         let out = self.list(k)?.iter().map(one).collect::<Result<Vec<_>, _>>()?;

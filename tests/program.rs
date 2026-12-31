@@ -64,7 +64,7 @@ fn wrong_input_gives_one_line_and_no_picture() {
         (&["none.json"][..], "charts: none.json: No such file or directory (os error 2)\n".to_string()),
         (&[times], format!("charts: say what to draw, as in charts {times} --line X Y. Its columns are day, service, ms\n")),
         (&[times, "--line", "day"], "charts: --line needs two columns, as in charts times.csv --line day ms\n".into()),
-        (&[times, "--by", "service"], "charts: --by, --stacked and --title go with --line, --bars or --rows\n".into()),
+        (&[times, "--by", "service"], "charts: --by, --stacked, --title, --from and --to go with --line, --bars or --rows\n".into()),
         (&["a.json", "b.json"], "charts: one file at a time, and \"b.json\" is the second\n".into()),
         (&["--live"], "charts: --live needs a file, which it follows\n".into()),
         (&["--pgn"], "charts: \"--pgn\" is unknown, see charts --help\n".into()),

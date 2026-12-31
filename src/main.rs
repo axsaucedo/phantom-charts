@@ -12,7 +12,7 @@ charts times.csv --line day ms --by service   a line for each name in the column
 charts times.csv --line day ms errors         a line for each column
 charts times.csv --bars day ms --by service   bars side by side, and with --stacked on each other
 charts sizes.csv --rows name size             a bar that lies for each line of the file
---title WORDS names it. An empty cell was not counted, and is a gap.
+--title WORDS names it. --from 0.9 and --to 1 say where the axis begins and ends, and bars stand on 0. An empty cell was not counted, and is a gap.
 
 A page of several charts from a JSON file, as docs/PAGE.md describes it:
 charts page.json
@@ -34,6 +34,7 @@ fn main() {
 fn run(args: Vec<String>) -> Result<(), String> {
     let (mut mode, mut to, mut size, mut colour, mut ground) = ("", String::new(), None, false, None);
     let (mut file, mut ask, mut by, mut stacked, mut title) = (None::<String>, None::<(Kind, Vec<String>)>, None, false, None);
+    let (mut from, mut end) = (None, None);
     let mut args = args.iter().peekable();
     while let Some(a) = args.next() {
         let mut next = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
@@ -58,6 +59,11 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
             "--by" => by = Some(next("a column")?.clone()),
             "--stacked" => stacked = true,
+            "--from" | "--to" => {
+                let n = next("a number")?;
+                let v = n.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or(format!("{a} needs a number and got \"{n}\""))?;
+                *(if a == "--from" { &mut from } else { &mut end }) = Some(v);
+            }
             "--title" => title = Some(next("words")?.clone()),
             "--png" => (mode, to) = ("png", next("a file")?.clone()),
             "--ground" => ground = Some(charts::colour(next("a colour")?)?),
@@ -71,10 +77,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
             _ => return Err(format!("\"{a}\" is unknown, see charts --help")),
         }
     }
-    if ask.is_none() && (by.is_some() || stacked || title.is_some()) {
-        return Err("--by, --stacked and --title go with --line, --bars or --rows".into());
+    if ask.is_none() && (by.is_some() || stacked || title.is_some() || from.is_some() || end.is_some()) {
+        return Err("--by, --stacked, --title, --from and --to go with --line, --bars or --rows".into());
     }
-    let ask = ask.map(|(kind, c)| Ask { kind, x: c[0].clone(), y: c[1..].to_vec(), by, stacked, title });
+    let ask = ask.map(|(kind, c)| Ask { kind, x: c[0].clone(), y: c[1..].to_vec(), by, stacked, title, from, to: end });
     // A table without a word on what to draw. Its columns help whoever writes that word.
     if let Some(f) = file.as_ref().filter(|f| ask.is_none() && [".csv", ".tsv"].iter().any(|e| f.ends_with(e))) {
         let columns = charts::table::columns(&text_of(f)?)?.join(", ");

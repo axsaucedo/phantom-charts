@@ -220,7 +220,7 @@ pub fn pointed(page: &Page, d: &Drawing, area: usize, w: f64, h: f64, measure: M
         .into_iter()
         .enumerate()
         .map(|(i, (name, v))| {
-            let n = v.map_or("not counted".to_string(), number);
+            let n = v.map_or("not counted".to_string(), |v| c.says_number(v));
             // With a second part, the foot and the second have the shades of the bar.
             let shade = if c.kind == Kind::Bars && !c.second.is_empty() { [2, 2, 1].get(i) } else { None };
             let colour = if let Some(s) = c.series.get(i) {
@@ -425,7 +425,8 @@ impl Drawer<'_> {
         let title = self.text(&c.title, r.x + 18.0, r.y + 12.0, 22.0, true, INK, Align::Left, r.w - 36.0);
         self.text(&c.note, r.x + r.w - 18.0, r.y + 12.0, 22.0, false, DIM, Align::Right, r.w - title - 60.0);
         let marks = between(c.low(), c.top(), if r.h > 260.0 { 5 } else { 3 });
-        let scale = marks.iter().map(|v| (self.measure)(&number(*v), 20.0, false)).fold(0.0, f64::max);
+        let says = beside(&marks);
+        let scale = says.iter().map(|s| (self.measure)(s, 20.0, false)).fold(0.0, f64::max);
         // The names of several stand at the right.
         let names = c.series.iter().map(|s| (self.measure)(&c.called(s), 20.0, true)).fold(0.0, f64::max).min(r.w * 0.34);
         let (x0, x1, y0, y1) = (r.x + (scale + 28.0).max(62.0), r.x + r.w - 18.0 - if names > 0.0 { names + 12.0 } else { 0.0 }, r.y + 66.0, r.y + r.h - 42.0);
@@ -435,13 +436,15 @@ impl Drawer<'_> {
         let under = if c.low() < 0.0 { free } else { 0.0 };
         let each = (y1 - y0 - free - under).max(1.0) / (c.top() - c.low());
         let (px, py) = (|k: usize| x0 + (k as f64 + 0.5) * slot, |v: f64| y1 - under - (v - c.low()) * each);
-        let zero = py(0.0);
+        // What stands on 0, or on the foot of an axis that begins elsewhere. There a fill would say how much, so a line has none.
+        let zero = py(0f64.clamp(c.low(), c.top()));
+        let cover = if c.from.is_some_and(|f| f != 0.0) { 0.0 } else { 0.42 };
         for (a, b) in &c.rest {
             self.fill(x0 + *a as f64 * slot, y0, (b - a) as f64 * slot, y1 - y0, 0.0, Fill::One([0, 0, 0, 0x50]));
         }
-        for v in &marks {
+        for (v, s) in marks.iter().zip(&says) {
             self.rule(x0, py(*v), x1, py(*v), if *v == 0.0 { BASE } else { GRID }, 1.0, (0.0, 0.0));
-            self.text(&number(*v), x0 - 12.0, py(*v) - 13.0, 20.0, false, DIM, Align::Right, 1e6);
+            self.text(s, x0 - 12.0, py(*v) - 13.0, 20.0, false, DIM, Align::Right, 1e6);
         }
         // Labels that would touch the one before are left out, all by the same rule. Empty ones are left out already.
         let given: Vec<usize> = (0..c.labels.len()).filter(|k| !c.labels[*k].is_empty()).collect();
@@ -480,7 +483,7 @@ impl Drawer<'_> {
             self.curve(&earlier, zero, fade(DIM, 0.55), 2.0, 0.0, 0.0);
             let points: Vec<_> = c.values.iter().enumerate().map(|(k, v)| v.filter(|_| !c.ahead(k)).map(|v| (px(k), py(v)))).collect();
             if !several {
-                self.curve(&points, zero, c.colour, 3.5, 0.42, 10.0);
+                self.curve(&points, zero, c.colour, 3.5, cover, 10.0);
             }
             if let Some((x, y)) = c.now.and_then(|k| points[k]).filter(|_| !several) {
                 self.out.shapes.push(Shape::Dot { x, y, r: 12.0, colour: fade(c.colour, 0.35) });
@@ -550,14 +553,14 @@ impl Drawer<'_> {
             self.curve(&earlier, zero, fade(DIM, 0.75), 2.0, 0.0, 0.0);
             if let Some((k, j, v)) = c.lowest() {
                 let x = if several { px(k) - wide / 2.0 + one * (j as f64 + 0.5) } else { px(k) };
-                self.text(&number(v), x, py(v) + 1.0, 20.0, true, INK, Align::Centre, 1e6);
+                self.text(&c.says_number(v), x, py(v) + 1.0, 20.0, true, INK, Align::Centre, 1e6);
             }
             if let Some(k) = c.highest() {
                 let v = c.values[k].unwrap_or(0.0);
                 // Side by side, it stands over the bar that is the highest.
                 let which = c.series.iter().position(|s| !c.stacked && s.values[k] == Some(v));
                 let x = which.map_or(px(k), |j| px(k) - wide / 2.0 + one * (j as f64 + 0.5));
-                self.text(&number(c.counts()[k].unwrap_or(0.0)), x, py(v) - 27.0, 20.0, true, INK, Align::Centre, 1e6);
+                self.text(&c.says_number(c.counts()[k].unwrap_or(0.0)), x, py(v) - 27.0, 20.0, true, INK, Align::Centre, 1e6);
             }
         }
         self.target(c, slot, x0, x1, &py);
@@ -645,7 +648,7 @@ impl Drawer<'_> {
         let names = (c.rows.iter().map(|r| wide(&r.name, 22.0)).fold(0.0, f64::max) + 22.0).min(r.w * 0.36);
         let notes = c.rows.iter().map(|r| wide(&r.note, 20.0)).fold(0.0, f64::max);
         let notes = if notes > 0.0 { notes + 24.0 } else { 0.0 };
-        let numbers = c.rows.iter().map(|r| wide(&number(r.value), 22.0)).fold(0.0, f64::max) + 20.0;
+        let numbers = c.rows.iter().map(|r| wide(&c.says_number(r.value), 22.0)).fold(0.0, f64::max) + 20.0;
         let x0 = r.x + 18.0 + names;
         let room = (r.x + r.w - 18.0 - notes - numbers - x0).max(10.0);
         let all = || c.rows.iter().flat_map(|r| [r.value, r.earlier.unwrap_or(0.0)]);
@@ -669,7 +672,7 @@ impl Drawer<'_> {
             if let Some(e) = row.earlier.filter(|e| *e != 0.0) {
                 self.fill(from(e), top + high + 3.0, long(e), 5.0, 2.5, Fill::One(fade(DIM, 0.7)))
             }
-            self.text(&number(row.value), r.x + r.w - 18.0 - notes, y, 22.0, false, INK, Align::Right, 1e6);
+            self.text(&c.says_number(row.value), r.x + r.w - 18.0 - notes, y, 22.0, false, INK, Align::Right, 1e6);
             self.text(&row.note, r.x + r.w - 18.0, y + 1.0, 20.0, false, DIM, Align::Right, 1e6);
             self.area(i, k, Rect { x: r.x + 8.0, y: y - 3.0, w: r.w - 16.0, h: ROW }, Rect { x: from(row.value), y: top, w: long(row.value), h: high });
         }

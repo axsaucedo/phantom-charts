@@ -14,6 +14,9 @@ pub struct Ask {
     pub by: Option<String>,
     pub stacked: bool,
     pub title: Option<String>,
+    /// Where the axis begins and ends, if not at 0 and at the highest.
+    pub from: Option<f64>,
+    pub to: Option<f64>,
 }
 
 impl Ask {
@@ -28,6 +31,9 @@ impl Ask {
         }
         if self.kind == Kind::Rows && (by.is_some() || y.len() > 1) {
             return Err("--rows takes a column of names and one of numbers".into());
+        }
+        if self.kind == Kind::Rows && (self.from.is_some() || self.to.is_some()) {
+            return Err("--from and --to are for --line and --bars".into());
         }
         if self.stacked && (self.kind != Kind::Bars || by.is_none() && y.len() < 2) {
             return Err("--stacked is for --bars with --by or several columns".into());
@@ -93,6 +99,11 @@ impl Ask {
                 put("values", numbers(&series[0].1));
             } else {
                 put("series", list(series.iter().map(|(n, v)| Json::Map(vec![("name".into(), word(if n.is_empty() { "without a name" } else { n })), ("values".into(), numbers(v))])).collect()));
+            }
+            for (k, v) in [("from", self.from), ("to", self.to)] {
+                if let Some(v) = v {
+                    put(k, Json::Num(v));
+                }
             }
             if self.stacked {
                 put("stacked", Json::Bool(true));

@@ -150,7 +150,8 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
         g.right(&c.note, cols, y, DIM);
     }
     let marks = between(c.low(), c.top(), 3);
-    let x0 = marks.iter().map(|v| number(*v).chars().count()).max().unwrap_or(1).max(3) + 1;
+    let says = beside(&marks);
+    let x0 = says.iter().map(|s| s.chars().count()).max().unwrap_or(1).max(3) + 1;
     // The names of several stand at the right.
     let called = |i: usize| if c.kind == Kind::Bars { format!("{} {}", FILLED[i], c.series[i].name) } else { c.called(&c.series[i]) };
     let names = (0..c.series.len()).map(|i| called(i).chars().count() + 1).max().unwrap_or(0).min(cols * 2 / 5);
@@ -163,6 +164,8 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
     let under = if c.low() < 0.0 { ((high as f64 * -c.low() / (c.top() - c.low())).round() as usize).clamp(1, if c.top() > 0.0 { high - 1 } else { high }) } else { 0 };
     let one = if under == 0 { c.top() / high as f64 } else { (-c.low() / under as f64).max(if c.top() > 0.0 { c.top() / (high - under) as f64 } else { 0.0 }) };
     let (low, top) = (-(under as f64) * one, if under == 0 { c.top() } else { (high - under) as f64 * one });
+    // An axis that begins above 0, or ends under it, has no such line.
+    let (low, top) = if c.low() > 0.0 || c.top() < 0.0 { (c.low(), c.top()) } else { (low, top) };
     let zero = y + high - under;
     let row_of = |v: f64| {
         let down = (1.0 - (v - low) / (top - low)) * high as f64;
@@ -170,11 +173,11 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
         y + 1 + if v > 0.0 { down as usize } else { ((down - 1e-9).ceil() as usize).saturating_sub(1) }.min(high - 1)
     };
     let col_of = |k: usize| if c.kind == Kind::Bars { bar(k) } else { x0 + (k * 2 + 1) * w / (2 * n) };
-    for v in &marks {
+    for (v, s) in marks.iter().zip(&says) {
         for x in 0..w {
             g.set(x0 + x, row_of(*v), Cell { c: '·', ink: FAINT, ground: None });
         }
-        g.right(&number(*v), x0 - 1, row_of(*v), DIM);
+        g.right(s, x0 - 1, row_of(*v), DIM);
     }
     // Side by side, each bar needs a column and each place a free one. Without that room their numbers are lines.
     let side = c.kind == Kind::Bars && !c.stacked && slot > c.series.len();
@@ -271,7 +274,7 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
             }
         }
         if let Some(k) = c.highest() {
-            let s = number(c.counts()[k].unwrap_or(0.0));
+            let s = c.says_number(c.counts()[k].unwrap_or(0.0));
             // Side by side, it stands over the bar that is the highest.
             let (first, bw) = match c.series.iter().position(|s| side && s.values[k] == c.values[k]) {
                 Some(i) => (col_of(k) + i * (bw / c.series.len()), bw / c.series.len()),
@@ -363,9 +366,9 @@ fn list(g: &mut Grid, c: &Chart, y: usize) {
     let notes = long(&|r| r.note.chars().count());
     let notes = if notes > 0 { notes + 2 } else { 0 };
     // The number of the period before stands behind, since a row has no room for a second bar.
-    let before = long(&|r| r.earlier.map_or(0, |e| number(e).chars().count()));
+    let before = long(&|r| r.earlier.map_or(0, |e| c.says_number(e).chars().count()));
     let before = if before > 0 { before + 2 } else { 0 };
-    let numbers = long(&|r| number(r.value).chars().count()) + 1;
+    let numbers = long(&|r| c.says_number(r.value).chars().count()) + 1;
     // A note has what the name, a bar of one cell and the numbers leave.
     let notes = notes.min(cols.saturating_sub(names + numbers + before + 1));
     let room = cols.saturating_sub(names + numbers + notes + before).max(1);
@@ -380,9 +383,9 @@ fn list(g: &mut Grid, c: &Chart, y: usize) {
         for x in (from..end).take(n) {
             g.set(x, y + 1 + k, Cell { c: '▆', ink: c.colour, ground: None });
         }
-        g.right(&number(r.value), cols.saturating_sub(notes + before), y + 1 + k, INK);
+        g.right(&c.says_number(r.value), cols.saturating_sub(notes + before), y + 1 + k, INK);
         if let Some(e) = r.earlier {
-            g.right(&number(e), cols - notes, y + 1 + k, mix(DIM, GROUND, 0.2))
+            g.right(&c.says_number(e), cols - notes, y + 1 + k, mix(DIM, GROUND, 0.2))
         }
         if notes > 2 {
             g.right(&cut(&r.note, notes - 2), cols, y + 1 + k, DIM)
@@ -417,8 +420,8 @@ fn heights(v: &Values, w: usize, high: usize, (low, top): (f64, f64)) -> Vec<Opt
 #[allow(clippy::too_many_arguments)]
 fn area(g: &mut Grid, c: &Chart, v: &Values, x: usize, y: usize, w: usize, high: usize, (low, top): (f64, f64), colour: Colour) {
     let v: Values = v.iter().enumerate().map(|(i, v)| v.filter(|_| !c.ahead(i))).collect();
-    // Under 0 there is no ground to fill it from, so it is a line.
-    if low < 0.0 {
+    // Without 0 at its foot there is no ground to fill it from, so it is a line.
+    if low != 0.0 {
         return dots(g, &v, x, y, w, high, (low, top), colour, true);
     }
     let tall = heights(&v, w, high, (low, top));

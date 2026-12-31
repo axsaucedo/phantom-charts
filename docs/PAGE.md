@@ -17,11 +17,13 @@ The size is in pixels for a PNG and in cells for letters. A cell is 16 by 33 pix
 |---|---|---|
 | `large` | a large number, with its values as a small curve | `value`, `of`, `under` (a list of lines), `values`, `labels`, `spans`, `unit`, `now` |
 | `number` | a smaller number, two side by side | `value`, `of` |
-| `bars`, `line` | one mark for each value | `values`, `labels`, `spans`, `unit`, `note`, `target`, `target_name`, `earlier`, `earlier_name`, `now`, `series`, and for bars `rest`, `part`, `part_name`, `second`, `second_name`, `stacked` |
+| `bars`, `line` | one mark for each value | `values`, `labels`, `spans`, `unit`, `note`, `target`, `target_name`, `earlier`, `earlier_name`, `now`, `series`, `from`, `to`, and for bars `rest`, `part`, `part_name`, `second`, `second_name`, `stacked` |
 | `rows` | a bar that lies, with its name and number | `rows` (each `name`, `value`, `earlier`, `note`), `unit`, `note`, `earlier_name` |
 
 - **`values`**: `null` was not counted, and is a gap in a line and a small grey dot under bars. 0 stands on the ground line. A number under 0 goes down from it, or in rows to the left, as in [below.json](../examples/below.json). A bar of parts, with `part` or `stacked`, has none.
 - **`now`**: the place, from 0, of the value that is not finished. It is paler, and what comes after it stays empty.
+- **`from`**, **`to`**: where the axis begins and ends, for a line that would look flat from 0, such as `"from": 0.9`. Such a line has no fill, since a fill says how much. Bars stand on 0, so their `from` is at most 0. A number outside is an error.
+- **How numbers are written:** with one digit after the point, and with three or more where all of a chart lies within 1, such as 0.912.
 - **`target`**: one number for all, or a list with one for each value. It steps where it changes, and `null` is a gap.
 - **`earlier`**: the same span before, as a thin grey line. In rows it is a thin grey bar.
 - **`rest`**: `[[2, 6]]` is darker from the third value to the sixth.
@@ -46,6 +48,7 @@ target/release/charts examples/times.csv --line day ms --by service --title "Res
 
 - **`--line X Y`**, **`--bars X Y`** and **`--rows NAME NUMBER`** say the kind and the columns. Several columns of numbers give a line or a bar each.
 - **`--by COLUMN`** gives a line or a bar for each name in that column, and **`--stacked`** puts bars on each other.
+- **`--title`**, **`--from`** and **`--to`** are as in a page.
 - **Commas, tabs or semicolons** stand between the cells, and a cell in quotes can hold them. Numbers have a point, and no comma.
 - **An empty cell,** `null` or `NA` was not counted. So was a place that one name has and another has not.
 - **Nothing is added up.** The same place twice for one name is an error with its line, since adding, the average and the last one give different charts.

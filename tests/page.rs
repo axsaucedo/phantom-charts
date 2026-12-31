@@ -331,6 +331,9 @@ fn wrong_input_is_named_in_one_line() {
         (&one(r#"{"kind":"bars","values":[9,9],"part":[4,6],"second":[5,4]}"#), "part and second are over the value at place 1"),
         (&one(r#"{"kind":"bars","values":[null],"part":[1],"second":[1]}"#), "part and second are over the value at place 0"),
         (&one(r#"{"kind":"bars","values":[9],"second":[null]}"#), "second stands on part, and there is no part"),
+        (&one(r#"{"kind":"bars","values":[1],"from":0.5}"#), "a bar stands on 0"),
+        (&one(r#"{"kind":"line","values":[1],"from":3,"to":2}"#), "from is 3 and to is 2"),
+        (&one(r#"{"kind":"line","values":[0.8,0.95],"from":0.9}"#), "0.8 lies outside of from and to"),
         (&one(r#"{"kind":"line","series":[]}"#), "series is empty"),
         (&one(r#"{"kind":"line","series":[{"name":"a","values":[1]},{"name":"b","values":[1,2]}]}"#), "series 2: it has 2 values and the first has 1"),
         (&one(r#"{"kind":"line","series":[{"values":[1]}]}"#), "series 1: it needs a name and values"),
@@ -484,4 +487,40 @@ fn rows_go_to_both_sides() {
     let g = letters::draw(&p, 40, 8).plain();
     let bar = |k: usize| g.lines().nth(k).unwrap().char_indices().filter(|c| c.1 == '▆').map(|c| c.0).collect::<Vec<_>>();
     assert!(bar(1).len() > 2 * bar(2).len() && !bar(2).is_empty() && bar(3).is_empty(), "{g}");
+}
+
+#[test]
+fn an_axis_begins_and_ends_where_it_is_told() {
+    let (p, d) = drawn(&one(r#"{"kind":"line","values":[0.912,0.917,0.934],"from":0.9,"to":0.94}"#), 65, 16);
+    let t = texts(&d);
+    // The numbers at its side can be told apart, and stand where they say.
+    let side: Vec<(f64, f64)> = t.iter().filter(|t| t.0.starts_with("0.9")).map(|t| (t.0.parse().unwrap(), t.1)).collect();
+    assert_eq!(side.iter().map(|s| s.0).collect::<Vec<_>>(), [0.9, 0.91, 0.92, 0.93, 0.94]);
+    let by = (side[0].1 - side[4].1) / 0.04;
+    assert!((d.areas[0].mark.y - d.areas[2].mark.y - by * 0.022).abs() < 0.01);
+    assert!(!d.shapes.iter().any(|s| matches!(s, Shape::Path { fill: Fill::Down(..) | Fill::One(_), .. })), "a fill from elsewhere than 0 would say how much");
+    let g = letters::draw(&p, 65, 16).plain();
+    assert!(g.contains("0.92") && !g.contains('⣿'), "{g}");
+    let over = Drawing { shapes: charts::shapes::pointed(&p, &d, 0, 1040.0, 528.0, &wide), ..Default::default() };
+    assert_eq!(texts(&over)[1].0, "0.912");
+    // One that lies wholly under 0, and bars up to 100.
+    let (p, d) = drawn(&one(r#"{"kind":"line","values":[-20,-11],"from":-30,"to":-10}"#), 65, 16);
+    assert!(d.areas[1].mark.y < d.areas[0].mark.y && letters::draw(&p, 65, 16).plain().contains("-20"));
+    let (_, d) = drawn(&one(r#"{"kind":"bars","values":[50],"to":100}"#), 65, 16);
+    let (m, top) = (d.areas[0].mark, texts(&d).iter().find(|t| t.0 == "100").unwrap().1 + 13.0);
+    assert!((m.y + m.h - top - 2.0 * m.h).abs() < 0.01);
+}
+
+#[test]
+fn small_numbers_and_years_are_written_as_they_are() {
+    for (v, most, says) in [(0.912, 3, "0.912"), (0.5, 3, "0.5"), (1234567.891, 2, "1,234,567.89"), (6.13, 1, "6.1"), (0.25, 1, "0.3"), (0.96, 1, "1"), (-0.0004, 4, "-0.0004"), (9e14, 12, "900,000,000,000,000")] {
+        assert_eq!(charts::digits(v, most), says);
+    }
+    assert_eq!(charts::beside(&[0.0, 0.05, 0.1]), ["0", "0.05", "0.1"]);
+    assert_eq!(charts::beside(&[1.2, 1.22, 1.24]), ["1.2", "1.22", "1.24"]);
+    let p = Page::read(&one(r#"{"kind":"rows","rows":[{"name":"a","value":0.912},{"name":"b","value":0.917}]}"#)).unwrap();
+    let g = letters::draw(&p, 40, 8).plain();
+    assert!(g.contains("0.912") && g.contains("0.917"), "{g}");
+    let p = Page::read(&one(r#"{"kind":"bars","values":[1,2],"labels":[2025,0.25]}"#)).unwrap();
+    assert_eq!(p.charts[0].labels, ["2025", "0.25"]);
 }

@@ -4,7 +4,7 @@ use charts::{Kind, Page, table::Ask};
 const TIMES: &str = include_str!("../examples/times.csv");
 
 fn ask(kind: Kind, x: &str, y: &[&str]) -> Ask {
-    Ask { kind, x: x.into(), y: y.iter().map(|y| y.to_string()).collect(), by: None, stacked: false, title: None }
+    Ask { kind, x: x.into(), y: y.iter().map(|y| y.to_string()).collect(), by: None, stacked: false, title: None, from: None, to: None }
 }
 
 fn wrong(a: &Ask, text: &str, says: &str) {
@@ -33,6 +33,8 @@ fn one_column_or_several() {
     let c = Ask { stacked: true, title: Some("Both".into()), ..ask(Kind::Bars, "day", &["a", "b"]) }.page(text).unwrap().charts.remove(0);
     assert!(c.stacked && c.title == "Both" && c.values == [3.0, 4.0, 12.0].map(Some));
     assert_eq!(c.series[1].values, [None, None, Some(7.0)], "an empty cell was not counted");
+    let c = Ask { from: Some(-2.0), to: Some(9.0), ..ask(Kind::Line, "day", &["a"]) }.page(text).unwrap().charts.remove(0);
+    assert_eq!((c.low(), c.top()), (-2.0, 9.0));
     let c = ask(Kind::Rows, "day", &["a"]).page(text).unwrap().charts.remove(0);
     assert_eq!(c.rows.iter().map(|r| (r.name.as_str(), r.value)).collect::<Vec<_>>(), [("1", 3.0), ("2", 4.0), ("3", 5.0)]);
 }
