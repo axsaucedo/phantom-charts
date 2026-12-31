@@ -254,7 +254,8 @@ impl Chart {
             to,
         };
         // One that is cut off would look like another number.
-        match chart.drawn().find(|v| from.is_some_and(|f| *v < f) || to.is_some_and(|t| *v > t)) {
+        let outside = chart.drawn().find(|v| from.is_some_and(|f| *v < f) || to.is_some_and(|t| *v > t));
+        match outside {
             Some(v) => Err(format!("{whose}: {v} lies outside of from and to")),
             None => Ok(chart),
         }
@@ -422,7 +423,14 @@ pub fn between(low: f64, top: f64, at_most: usize) -> Vec<f64> {
     let most = top - low;
     let p = 10f64.powf((most / at_most as f64).log10().floor());
     let step = [1.0, 2.0, 5.0, 10.0].map(|m| m * p).into_iter().find(|s| most / s <= at_most as f64).unwrap_or(p * 10.0);
-    if step > 0.0 { ((low / step).ceil() as i64..=(top / step).floor() as i64).map(|i| i as f64 * step).collect() } else { vec![0.0] } // too small to be divided
+    if step > 0.0 {
+        {
+            // 0.94 is a little less than 94 times 0.01 for a computer.
+            ((low / step - 1e-9).ceil() as i64..=(top / step + 1e-9).floor() as i64).map(|i| (i as f64 * step).clamp(low, top)).collect()
+        }
+    } else {
+        vec![0.0]
+    } // too small to be divided
 }
 
 pub fn mix(a: Colour, b: Colour, t: f64) -> Colour {

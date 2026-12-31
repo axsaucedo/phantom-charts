@@ -103,7 +103,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let mut text = String::new();
     match &file {
         Some(f) => text = text_of(f)?,
-        None if std::io::stdin().is_terminal() => return Err("it needs a file, as in charts page.json, see charts --help".into()),
+        None if std::io::stdin().is_terminal() => return Err("it needs a page: charts PAGE.json or charts < PAGE.json, see charts --help".into()),
         None => std::io::stdin().read_to_string(&mut text).map(|_| ()).map_err(|e| format!("standard input: {e}"))?,
     }
     let page = read(&text)?;

@@ -223,9 +223,9 @@ fn straight(px: &[u8]) -> Vec<u8> {
 }
 
 /// How the text of the file becomes a page.
-type Read<'a> = &'a dyn Fn(&str) -> Result<Page, String>;
+type Reads<'a> = &'a dyn Fn(&str) -> Result<Page, String>;
 
-fn read(file: &PathBuf, how: Read) -> Result<Page, String> {
+fn read(file: &PathBuf, how: Reads) -> Result<Page, String> {
     how(&std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?)
 }
 
@@ -233,7 +233,7 @@ fn stamp(file: &PathBuf) -> Option<(SystemTime, u64)> {
     std::fs::metadata(file).and_then(|m| Ok((m.modified()?, m.len()))).ok()
 }
 
-pub fn run(file: PathBuf, how: Read) -> Result<(), String> {
+pub fn run(file: PathBuf, how: Reads) -> Result<(), String> {
     let mut seen = stamp(&file);
     let page = read(&file, how)?;
     let mut tty = Tty::open().map_err(|e| format!("no terminal: {e}"))?;
@@ -250,7 +250,7 @@ pub fn run(file: PathBuf, how: Read) -> Result<(), String> {
     done
 }
 
-fn show(tty: &mut Tty, page: Page, file: &PathBuf, how: Read, seen: &mut Option<(SystemTime, u64)>, tmp: PathBuf) -> Result<(), String> {
+fn show(tty: &mut Tty, page: Page, file: &PathBuf, how: Reads, seen: &mut Option<(SystemTime, u64)>, tmp: PathBuf) -> Result<(), String> {
     let (cols, rows, cell, shows) = tty.ask();
     let mut l = Live { page, fonts: Fonts::default(), cols, rows: rows - 1, cell, letters: !shows, drawing: Default::default(), base: vec![], shown: vec![], ids: vec![], next: 1, tmp, old: vec![] };
     let foot = if shows { "point or click   l letters   q ends" } else { "letters, since this terminal shows no pictures   q ends" };

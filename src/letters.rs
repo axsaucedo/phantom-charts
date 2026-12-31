@@ -153,8 +153,16 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
     let says = beside(&marks);
     let x0 = says.iter().map(|s| s.chars().count()).max().unwrap_or(1).max(3) + 1;
     // The names of several stand at the right.
-    let called = |i: usize| if c.kind == Kind::Bars { format!("{} {}", FILLED[i], c.series[i].name) } else { c.called(&c.series[i]) };
-    let names = (0..c.series.len()).map(|i| called(i).chars().count() + 1).max().unwrap_or(0).min(cols * 2 / 5);
+    let called = |i: usize, line: bool| {
+        if line {
+            c.series[i].name.clone()
+        } else if c.kind == Kind::Bars {
+            format!("{} {}", FILLED[i], c.series[i].name)
+        } else {
+            c.called(&c.series[i])
+        }
+    };
+    let names = (0..c.series.len()).map(|i| called(i, false).chars().count() + 1).max().unwrap_or(0).min(cols * 2 / 5);
     let room = cols.saturating_sub(x0 + names).max(1);
     // Bars are all as wide as each other, so what is left stays free at the right. Thin ones spread over the whole.
     let slot = (room / n).max(1);
@@ -195,7 +203,7 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
             }
         }
         for (i, r) in spread(&want, 1.0, (y + 1) as f64, (y + high) as f64).into_iter().enumerate() {
-            g.put(&cut(&called(i), names.saturating_sub(1)), cols + 1 - names, r.round() as usize, c.series[i].colour);
+            g.put(&cut(&called(i, c.kind == Kind::Bars && !side && !c.stacked), names.saturating_sub(1)), cols + 1 - names, r.round() as usize, c.series[i].colour);
         }
         if side || c.stacked {
             let bw = if side { (slot - 1) / c.series.len() } else { (slot - 1).max(1) };
@@ -263,10 +271,11 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
         }
     }
     let bw = if slot > 1 { slot - 1 } else { 1 };
-    if c.kind == Kind::Bars && (alone || side || c.stacked) {
+    let one_wide = bw / c.series.len().max(1);
+    if c.kind == Kind::Bars {
         if let Some((k, j, v)) = c.lowest() {
             let (s, r) = (c.says_number(v), row_of(v));
-            let (first, bw) = if side { (col_of(k) + j * (bw / c.series.len()), bw / c.series.len()) } else { (col_of(k), bw) };
+            let (first, bw) = if side { (col_of(k) + j * one_wide, one_wide) } else { (col_of(k), bw) };
             let long = s.chars().count();
             // Under it, or beside its end where only the labels are below.
             if r < y + high {
@@ -279,7 +288,7 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
             let s = c.says_number(c.counts()[k].unwrap_or(0.0));
             // Side by side, it stands over the bar that is the highest.
             let (first, bw) = match c.series.iter().position(|s| side && s.values[k] == c.values[k]) {
-                Some(i) => (col_of(k) + i * (bw / c.series.len()), bw / c.series.len()),
+                Some(i) => (col_of(k) + i * one_wide, one_wide),
                 None => (col_of(k), bw),
             };
             let r = row_of(c.values[k].unwrap_or(0.0));

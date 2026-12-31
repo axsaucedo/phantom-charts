@@ -434,8 +434,8 @@ impl Drawer<'_> {
         // Above the highest there is room for its number, and under the lowest too.
         let free = if c.kind == Kind::Bars { 28.0 } else { 8.0 };
         let under = if c.low() < 0.0 { free } else { 0.0 };
-        let each = (y1 - y0 - free - under).max(1.0) / (c.top() - c.low());
-        let (px, py) = (|k: usize| x0 + (k as f64 + 0.5) * slot, |v: f64| y1 - under - (v - c.low()) * each);
+        let all = (y1 - y0 - free - under).max(1.0);
+        let (px, py) = (|k: usize| x0 + (k as f64 + 0.5) * slot, |v: f64| y1 - under - (v - c.low()) / (c.top() - c.low()) * all);
         // What stands on 0, or on the foot of an axis that begins elsewhere. There a fill would say how much, so a line has none.
         let zero = py(0f64.clamp(c.low(), c.top()));
         let cover = if c.from.is_some_and(|f| f != 0.0) { 0.0 } else { 0.42 };
