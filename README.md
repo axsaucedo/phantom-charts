@@ -13,7 +13,7 @@ make run      # the page above, live: point at it or click, l for letters, q to 
 make print    # the same page printed like a line of text, which scrolls away and comes back
 ```
 
-`cargo install phantom-charts --locked` puts only the program, `charts`, into `~/.cargo/bin`. Below, type `charts` then in place of `target/release/charts`. Version 0.1.0 there does not know the second part of a bar yet, as in [week.json](examples/week.json), nor several with names, nor a CSV file, and a clone does.
+`cargo install phantom-charts --locked` puts only the program, `charts`, into `~/.cargo/bin`. Below, type `charts` then in place of `target/release/charts`. Version 0.1.0 there does not know the second part of a bar yet, as in [week.json](examples/week.json), nor several with names, numbers under 0, an axis of its own or a CSV file, and a clone does. It takes a page as `charts < page.json`, `charts --live page.json` and `charts --png page.png < page.json`.
 
 The live page is as tall as your window, and what has no room is left out from the end. In tmux you get letters, and no pointing.
 
