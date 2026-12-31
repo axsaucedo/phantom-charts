@@ -13,30 +13,37 @@ make run      # the page above, live: point at it or click, l for letters, q to 
 make print    # the same page printed like a line of text, which scrolls away and comes back
 ```
 
-`cargo install phantom-charts --locked` puts only the program, `charts`, into `~/.cargo/bin`. Below, type `charts` then in place of `target/release/charts`. Version 0.1.0 there does not know the second part of a bar yet, as in [week.json](examples/week.json), and a clone does.
+`cargo install phantom-charts --locked` puts only the program, `charts`, into `~/.cargo/bin`. Below, type `charts` then in place of `target/release/charts`. Version 0.1.0 there does not know the second part of a bar yet, as in [week.json](examples/week.json), nor several with names, nor a CSV file, and a clone does.
 
 The live page is as tall as your window, and what has no room is left out from the end. In tmux you get letters, and no pointing.
 
 You need [Rust](https://rustup.rs), `git`, and for the pictures a Mac with [Ghostty](https://ghostty.org).
 
-Then with numbers of your own:
+Then with numbers of your own. From a CSV file, one line draws one chart:
+
+```sh
+target/release/charts examples/times.csv --line day ms --by service --title "Response time, ms"
+```
+
+`--bars` and `--rows` draw the other kinds, and `charts --help` says how. A page of several charts is JSON:
 
 ```sh
 echo '{"charts": [{"kind": "bars", "title": "Commits", "values": [3, 8, 5, 13]}]}' > page.json
-target/release/charts --size 65x14 < page.json             # here: a picture, or letters
-target/release/charts --live page.json                     # live. It follows the file
-target/release/charts --png page.png --size 1040x500 --ground "#0d0718" < page.json
+target/release/charts page.json                            # here: a picture, or letters
+target/release/charts page.json --live                     # live. It follows the file
+target/release/charts page.json --png page.png --size 1040x500 --ground "#0d0718"
 ```
 
 ## What it can do
 
 - **Kinds:** a large number with its curve, smaller numbers, bars, a line, and rows with names. On them a target, an earlier time, a darker part, a second one on top of it, hours of rest, and a value that is not finished yet.
+- **Several with a name each:** up to 7 lines in one chart, or bars side by side or on each other.
 - **Not counted is not zero.** `null` is a gap, and 0 stands on the ground line.
 - **Letters are drawn from the numbers,** not from the picture, so labels and peaks stay readable. Into a pipe or a file you get plain ones, which a program can read too.
 - **For other programs:** `--png` writes a picture with light text on a clear ground, for a dark page or with `--ground`, and prints where each bar, point and row is, as JSON. A page takes about 50 ms.
 - **For Rust:** the library `charts` gives you the shapes or the letters, and its code uses no other crate. Only the program does, to paint, and on a Mac cargo builds those crates too. Put `phantom-charts = "0.1"` into your `Cargo.toml`, and begin with `charts::Page::read`.
 
-[PAGE.md](docs/PAGE.md) describes the JSON. [day.json](examples/day.json), [month.json](examples/month.json) and [week.json](examples/week.json) can be copied. All their numbers are made up.
+[PAGE.md](docs/PAGE.md) describes the JSON. [day.json](examples/day.json), [month.json](examples/month.json), [week.json](examples/week.json) and [named.json](examples/named.json) can be copied. All their numbers are made up.
 
 ## In letters
 

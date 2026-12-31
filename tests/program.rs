@@ -58,10 +58,19 @@ fn wrong_input_gives_one_line_and_no_picture() {
         assert!(!o.status.success() && o.stdout.is_empty() && !to.exists(), "{size}");
         assert_eq!(String::from_utf8(o.stderr).unwrap().lines().count(), 1);
     }
-    // A page that is named and not given, as one tries it first, and an option that is not there.
-    for (word, says) in [("page.json", "charts: a page comes on standard input: charts < page.json, or live: charts --live page.json\n"), ("--pgn", "charts: \"--pgn\" is unknown, see charts --help\n")] {
-        let o = charts(&[word], DAY);
-        assert!(!o.status.success() && o.stdout.is_empty(), "{word}");
+    // A file that is not there, a table without a word on what to draw, and an option that is not there.
+    let times = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/times.csv");
+    for (words, says) in [
+        (&["none.json"][..], "charts: none.json: No such file or directory (os error 2)\n".to_string()),
+        (&[times], format!("charts: say what to draw, as in charts {times} --line X Y. Its columns are day, service, ms\n")),
+        (&[times, "--line", "day"], "charts: --line needs two columns, as in charts times.csv --line day ms\n".into()),
+        (&[times, "--by", "service"], "charts: --by, --stacked and --title go with --line, --bars or --rows\n".into()),
+        (&["a.json", "b.json"], "charts: one file at a time, and \"b.json\" is the second\n".into()),
+        (&["--live"], "charts: --live needs a file, which it follows\n".into()),
+        (&["--pgn"], "charts: \"--pgn\" is unknown, see charts --help\n".into()),
+    ] {
+        let o = charts(words, DAY);
+        assert!(!o.status.success() && o.stdout.is_empty(), "{words:?}");
         assert_eq!(String::from_utf8(o.stderr).unwrap(), says);
     }
 }
@@ -71,4 +80,21 @@ fn a_pipe_gets_plain_letters() {
     let o = charts(&["--letters", "--size", "65x47"], DAY);
     let s = String::from_utf8(o.stdout).unwrap();
     assert!(s.contains("735 of 800") && !s.contains('\x1b'));
+}
+
+#[test]
+fn a_file_is_named_or_comes_on_standard_input() {
+    let there = |f: &str| format!("{}/examples/{f}", env!("CARGO_MANIFEST_DIR"));
+    let same = |named: &[&str], piped: &[&str], text: &str| {
+        let (a, b) = (charts(named, ""), charts(piped, text));
+        assert!(a.status.success() && a.stdout == b.stdout, "{}", String::from_utf8_lossy(&a.stderr));
+        String::from_utf8(a.stdout).unwrap()
+    };
+    same(&[&there("day.json"), "--letters"], &["--letters"], DAY);
+    // The line of the README. A chart alone is 16 rows high, and its words may stand before the file.
+    let words = ["--line", "day", "ms", "--by", "service", "--title", "Response time, ms"];
+    let named: Vec<&str> = words.into_iter().collect();
+    let s = same(&[&[there("times.csv").as_str()], &named[..]].concat(), &named, include_str!("../examples/times.csv"));
+    assert!(s.starts_with("Response time, ms\n") && s.lines().count() == 16 && !s.contains('\x1b'), "{s}");
+    assert!(["search 396", "checkout 329", "login 120"].iter().all(|n| s.lines().any(|l| l.ends_with(n))), "{s}");
 }

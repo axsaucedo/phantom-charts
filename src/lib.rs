@@ -3,6 +3,7 @@
 pub mod json;
 pub mod letters;
 pub mod shapes;
+pub mod table;
 use json::Json;
 
 /// Red, green, blue and how much it covers.
@@ -98,8 +99,11 @@ pub struct Page {
 
 impl Page {
     pub fn read(text: &str) -> Result<Page, String> {
-        let j = json::parse(text)?;
-        let m = Map::of(&j, "the page")?;
+        Page::from(&json::parse(text)?)
+    }
+
+    fn from(j: &Json) -> Result<Page, String> {
+        let m = Map::of(j, "the page")?;
         m.only(&["title", "note", "charts"])?;
         let charts = m.list("charts")?.iter().enumerate().map(|(i, c)| Chart::read(c, &format!("chart {}", i + 1))).collect::<Result<Vec<_>, _>>()?;
         if charts.is_empty() {

@@ -1,20 +1,28 @@
 // The program: a page as JSON on standard input, a picture or letters out.
-use charts::{Page, json::quoted, letters};
+use charts::{Kind, Page, json::quoted, letters, table::Ask};
 use std::io::{IsTerminal, Read, Write};
 #[cfg(target_os = "macos")]
 mod live;
 #[cfg(target_os = "macos")]
 mod paint;
 
-const HELP: &str = "charts < PAGE.json                                   a picture in Ghostty and in ph, letters elsewhere and into a file
-charts --letters [--colour] [--size 65x47] < PAGE.json   letters, for so many columns and rows
-charts --png FILE [--size 1040x1551] < PAGE.json     a picture of so many pixels, with a clear ground, and on standard output
-                                                     where each mark is, as JSON. A cell counts as 16 by 33 pixels.
-                                                     With --ground #0d0718 it has a ground of that colour
-charts --picture [--size 65x47] < PAGE.json          the picture for a terminal, also into a file, which cat shows
-charts --live PAGE.json                              the page in this terminal, with the numbers under the pointer.
-                                                     It changes when the file does. l is letters, q ends
-What a page can hold is in docs/PAGE.md";
+const HELP: &str = "One chart from a CSV file, whose first line names the columns:
+charts times.csv --line day ms                a line. day is the column of the places, ms that of the numbers
+charts times.csv --line day ms --by service   a line for each name in the column service, 7 at most
+charts times.csv --line day ms errors         a line for each column
+charts times.csv --bars day ms --by service   bars side by side, and with --stacked on each other
+charts sizes.csv --rows name size             a bar that lies for each line of the file
+--title WORDS names it. An empty cell was not counted, and is a gap.
+
+A page of several charts from a JSON file, as docs/PAGE.md describes it:
+charts page.json
+
+Without a file, either comes on standard input. It is a picture in Ghostty and in ph, and letters elsewhere and into a pipe.
+--letters [--colour]   letters. --size 65x47 for so many columns and rows
+--png FILE             a picture, and on standard output where each mark is, as JSON. --size 1040x1551 for so many pixels.
+                       A cell counts as 16 by 33. Its ground is clear and its text light, so --ground #0d0718 gives it a dark one
+--picture              the picture for a terminal, also into a file, which cat shows
+--live                 in this terminal, with the numbers under the pointer. It changes when the file does. l is letters, q ends";
 
 fn main() {
     if let Err(e) = run(std::env::args().skip(1).collect()) {
@@ -25,7 +33,8 @@ fn main() {
 
 fn run(args: Vec<String>) -> Result<(), String> {
     let (mut mode, mut to, mut size, mut colour, mut ground) = ("", String::new(), None, false, None);
-    let mut args = args.iter();
+    let (mut file, mut ask, mut by, mut stacked, mut title) = (None::<String>, None::<(Kind, Vec<String>)>, None, false, None);
+    let mut args = args.iter().peekable();
     while let Some(a) = args.next() {
         let mut next = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
         match a.as_str() {
@@ -36,7 +45,20 @@ fn run(args: Vec<String>) -> Result<(), String> {
             "--letters" => mode = "letters",
             "--picture" => mode = "picture",
             "--colour" => colour = true,
-            "--live" => (mode, to) = ("live", next("a file")?.clone()),
+            "--live" => mode = "live",
+            "--line" | "--bars" | "--rows" => {
+                let columns: Vec<String> = std::iter::from_fn(|| args.next_if(|n| !n.starts_with("--")).cloned()).collect();
+                if columns.len() < 2 {
+                    return Err(format!("{a} needs two columns, as in charts times.csv {a} day ms"));
+                }
+                let kind = [("--line", Kind::Line), ("--bars", Kind::Bars), ("--rows", Kind::Rows)].into_iter().find(|k| k.0 == a).map_or(Kind::Line, |k| k.1);
+                if ask.replace((kind, columns)).is_some() {
+                    return Err("one of --line, --bars and --rows at a time".into());
+                }
+            }
+            "--by" => by = Some(next("a column")?.clone()),
+            "--stacked" => stacked = true,
+            "--title" => title = Some(next("words")?.clone()),
             "--png" => (mode, to) = ("png", next("a file")?.clone()),
             "--ground" => ground = Some(charts::colour(next("a colour")?)?),
             "--size" => {
@@ -44,10 +66,21 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 let two = s.split_once('x').and_then(|(w, h)| Some((w.parse::<usize>().ok()?, h.parse::<usize>().ok()?)));
                 size = Some(two.filter(|(w, h)| (1..=20000).contains(w) && (1..=20000).contains(h)).ok_or(format!("\"{s}\" is not a size as 65x47"))?);
             }
-            f if !f.starts_with('-') => return Err(format!("a page comes on standard input: charts < {f}, or live: charts --live {f}")),
+            f if !f.starts_with('-') && file.is_none() => file = Some(f.into()),
+            f if !f.starts_with('-') => return Err(format!("one file at a time, and \"{f}\" is the second")),
             _ => return Err(format!("\"{a}\" is unknown, see charts --help")),
         }
     }
+    if ask.is_none() && (by.is_some() || stacked || title.is_some()) {
+        return Err("--by, --stacked and --title go with --line, --bars or --rows".into());
+    }
+    let ask = ask.map(|(kind, c)| Ask { kind, x: c[0].clone(), y: c[1..].to_vec(), by, stacked, title });
+    // A table without a word on what to draw. Its columns help whoever writes that word.
+    if let Some(f) = file.as_ref().filter(|f| ask.is_none() && [".csv", ".tsv"].iter().any(|e| f.ends_with(e))) {
+        let columns = charts::table::columns(&text_of(f)?)?.join(", ");
+        return Err(format!("say what to draw, as in charts {f} --line X Y. Its columns are {columns}"));
+    }
+    let read = move |text: &str| ask.as_ref().map_or_else(|| Page::read(text), |a| a.page(text));
     let mut out = std::io::stdout();
     let shows = out.is_terminal() && cfg!(target_os = "macos") && (std::env::var("TERM_PROGRAM").is_ok_and(|t| t == "ghostty") || std::env::var_os("PH_PANE").is_some());
     let mode = match mode {
@@ -57,39 +90,49 @@ fn run(args: Vec<String>) -> Result<(), String> {
     };
     if mode == "live" {
         #[cfg(target_os = "macos")]
-        return live::run(to.into());
+        return live::run(file.ok_or("--live needs a file, which it follows")?.into(), &read);
         #[cfg(not(target_os = "macos"))]
         return Err("--live needs a Mac so far".into());
     }
-    if std::io::stdin().is_terminal() {
-        return Err("a page comes on standard input: charts < PAGE.json, see charts --help".into());
-    }
     let mut text = String::new();
-    std::io::stdin().read_to_string(&mut text).map_err(|e| format!("standard input: {e}"))?;
-    let page = Page::read(&text)?;
+    match &file {
+        Some(f) => text = text_of(f)?,
+        None if std::io::stdin().is_terminal() => return Err("it needs a file, as in charts page.json, see charts --help".into()),
+        None => std::io::stdin().read_to_string(&mut text).map(|_| ()).map_err(|e| format!("standard input: {e}"))?,
+    }
+    let page = read(&text)?;
+    // A chart alone is not as high as a page.
+    let usual = match &page.charts[..] {
+        [c] if c.kind == Kind::Rows => (65, c.rows.len().clamp(3, 57) + 3),
+        [c] if matches!(c.kind, Kind::Line | Kind::Bars) => (65, 16),
+        _ => (65, 47),
+    };
     let give = |out: &mut std::io::Stdout, b: &[u8]| match out.write_all(b).and_then(|_| out.flush()) {
         Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e.to_string()),
         _ => Ok(()),
     };
     if mode == "letters" {
-        let (cols, rows) = cells(size, mode)?;
+        let (cols, rows) = cells(size.unwrap_or(usual), mode)?;
         let g = letters::draw(&page, cols, rows);
         let s = if colour || out.is_terminal() { g.coloured() } else { g.plain() };
         return give(&mut out, s.as_bytes());
     }
     if mode == "png" {
-        let (w, h) = size.unwrap_or((1040, 1551));
+        let (w, h) = size.unwrap_or((usual.0 * 16, usual.1 * 33));
         let (png, d) = picture(&page, w, h, ground)?;
         std::fs::write(&to, png).map_err(|e| format!("{to}: {e}"))?;
         return give(&mut out, areas(&page, &d, w, h).as_bytes());
     }
-    let (cols, rows) = cells(size, mode)?;
+    let (cols, rows) = cells(size.unwrap_or(usual), mode)?;
     let (png, _) = picture(&page, cols * 16, rows * 33, ground)?;
     give(&mut out, printed(&png, &letters::draw(&page, cols, rows).plain(), cols, rows).as_bytes())
 }
 
-fn cells(size: Option<(usize, usize)>, mode: &str) -> Result<(usize, usize), String> {
-    let (c, r) = size.unwrap_or((65, 47));
+fn text_of(file: &str) -> Result<String, String> {
+    std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))
+}
+
+fn cells((c, r): (usize, usize), mode: &str) -> Result<(usize, usize), String> {
     // A row beyond the marks that the terminal knows could not say which it is.
     let most = if mode == "picture" { (300, MARKS.len()) } else { (1000, 1000) };
     if c < 10 || r < 3 || c > most.0 || r > most.1 { Err(format!("the size is {c}x{r}, and can be 10x3 to {}x{} cells", most.0, most.1)) } else { Ok((c, r)) }
