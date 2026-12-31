@@ -6,6 +6,7 @@ const DAY: &str = include_str!("../examples/day.json");
 const MONTH: &str = include_str!("../examples/month.json");
 const WEEK: &str = include_str!("../examples/week.json");
 const NAMED: &str = include_str!("../examples/named.json");
+const BELOW: &str = include_str!("../examples/below.json");
 
 /// Letters about as wide as the Mac's.
 fn wide(s: &str, size: f64, _: bool) -> f64 {
@@ -65,7 +66,7 @@ fn marks_stand_where_their_numbers_say() {
 
 #[test]
 fn nothing_leaves_its_card() {
-    for text in [DAY, MONTH, WEEK, NAMED] {
+    for text in [DAY, MONTH, WEEK, NAMED, BELOW] {
         for cols in 40..=169 {
             for rows in [20, 47, 51] {
                 let (p, d) = drawn(text, cols, rows);
@@ -288,7 +289,7 @@ fn letters_say_the_same() {
 
 #[test]
 fn nothing_and_zero_are_drawn_too() {
-    for values in ["[0,0,0]", "[null,null]", "[7]", "[0.001,0.002]", "[900000000000,1]", "[5e-324]"] {
+    for values in ["[0,0,0]", "[null,null]", "[7]", "[0.001,0.002]", "[900000000000,1]", "[5e-324]", "[-3,-1]", "[-1,0]", "[-0.001,900]", "[null,-7]"] {
         for kind in ["bars", "line"] {
             let t = one(&format!("{{\"kind\":\"{kind}\",\"values\":{values}}}"));
             let (p, d) = drawn(&t, 40, 12);
@@ -319,7 +320,10 @@ fn wrong_input_is_named_in_one_line() {
         (&one(r#"{"kind":"pie"}"#), "chart 1: kind is \"pie\""),
         (&one(r#"{"kind":"bars"}"#), "no values"),
         (&one(r#"{"kind":"bars","values":[1,2],"labels":["a"]}"#), "labels has 1 and values has 2"),
-        (&one(r#"{"kind":"bars","values":[1,-2]}"#), "values has something"),
+        (&one(r#"{"kind":"bars","values":[1,"2"]}"#), "values has something"),
+        (&one(r#"{"kind":"bars","values":[1],"part":[-2]}"#), "part has -2, and begins at 0"),
+        (&one(r#"{"kind":"bars","values":[1,-2],"part":[1,0]}"#), "a bar of parts has no number under 0, and there is one at place 1"),
+        (&one(r#"{"kind":"bars","stacked":true,"series":[{"name":"a","values":[-1]}]}"#), "a bar of parts has no number under 0"),
         (&one(r#"{"kind":"bars","values":[1],"tarket":3}"#), "\"tarket\" is unknown"),
         (&one(r#"{"kind":"bars","values":[1],"now":1}"#), "now is the place"),
         (&one(r#"{"kind":"bars","values":[1],"rest":[[0,9]]}"#), "rest is a list"),
@@ -451,4 +455,33 @@ fn several_bars_stand_side_by_side_or_on_each_other() {
     let many = |n: usize| format!(r#"{{"name":"n{n}","values":[{}]}}"#, ["7"; 24].join(","));
     let p = Page::read(&one(&format!(r#"{{"kind":"bars","series":[{},{},{}]}}"#, many(1), many(2), many(3)))).unwrap();
     assert!(letters::draw(&p, 40, 12).plain().contains(|c: char| ('\u{2801}'..'\u{28ff}').contains(&c)));
+}
+
+#[test]
+fn bars_go_down_from_zero() {
+    let (p, d) = drawn(&one(r#"{"kind":"bars","values":[20,-10,0,-5]}"#), 65, 16);
+    let m: Vec<Rect> = d.areas.iter().map(|a| a.mark).collect();
+    let zero = m[0].y + m[0].h;
+    assert!((m[1].y - zero).abs() < 0.01 && (m[1].h * 2.0 - m[0].h).abs() < 0.01 && (m[3].h * 4.0 - m[0].h).abs() < 0.01 && m[2].h == 0.0, "{m:?}");
+    let t = texts(&d);
+    let y = |n: &str| t.iter().filter(|t| t.0 == n).map(|t| t.1).fold(0.0, f64::max);
+    assert!(y("-10") >= m[1].y + m[1].h, "the number of the lowest stands under it");
+    // In letters the line of 0 lies between two rows: 20 is twice as long as -10.
+    let g = letters::draw(&p, 40, 18).plain();
+    let column = |k: usize| g.lines().filter(|l| l.chars().nth(5 + 9 * k) == Some('█')).count();
+    assert!(column(0) == 2 * column(1) && column(0) > 6, "{g}");
+    assert!(g.contains("-10") && g.contains("20"), "{g}");
+    // A number under 0 keeps its sign, also a small one.
+    assert_eq!(["-1,234", "-0.5", "0"].map(String::from), [-1234.0, -0.5, -0.01].map(charts::number));
+    assert_eq!(charts::between(-12.0, 25.0, 4), [-10.0, 0.0, 10.0, 20.0]);
+}
+
+#[test]
+fn rows_go_to_both_sides() {
+    let (p, d) = drawn(&one(r#"{"kind":"rows","rows":[{"name":"up","value":30},{"name":"down","value":-10},{"name":"same","value":0}]}"#), 65, 8);
+    let m: Vec<Rect> = d.areas.iter().map(|a| a.mark).collect();
+    assert!((m[1].x + m[1].w - m[0].x).abs() < 0.01 && (m[0].w - 3.0 * m[1].w).abs() < 0.01 && m[2].w == 0.0, "{m:?}");
+    let g = letters::draw(&p, 40, 8).plain();
+    let bar = |k: usize| g.lines().nth(k).unwrap().char_indices().filter(|c| c.1 == '▆').map(|c| c.0).collect::<Vec<_>>();
+    assert!(bar(1).len() > 2 * bar(2).len() && !bar(2).is_empty() && bar(3).is_empty(), "{g}");
 }

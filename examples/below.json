@@ -1,0 +1,11 @@
+{
+"title": "A budget",
+"note": "made up",
+"charts": [
+ {"kind": "bars", "title": "What was left each month", "unit": "euros", "values": [420, 310, -180, 95, -340, 260, 510, null, 40, -60, 330, 280],
+  "labels": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]},
+ {"kind": "line", "title": "The balance", "unit": "euros", "values": [420, 730, 550, 645, 305, 565, -75, -35, 40, -20, 310, 590],
+  "labels": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]},
+ {"kind": "rows", "title": "Against the year before", "unit": "euros", "rows": [{"name": "food", "value": 640}, {"name": "travel", "value": -910}, {"name": "rent", "value": 300}, {"name": "books", "value": -45}]}
+]
+}

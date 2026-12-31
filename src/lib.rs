@@ -180,6 +180,9 @@ impl Chart {
         if part.is_empty() && !second.is_empty() {
             return Err(format!("{whose}: second stands on part, and there is no part"));
         }
+        if let Some(i) = (0..n).find(|i| values[*i].is_some_and(|v| v < 0.0) && !part.is_empty() || stacked && series.iter().any(|s| s.values[*i].is_some_and(|v| v < 0.0))) {
+            return Err(format!("{whose}: a bar of parts has no number under 0, and there is one at place {i}, from 0"));
+        }
         for (i, s) in second.iter().enumerate() {
             let Some(s) = s else { continue };
             let p = part[i].ok_or(format!("{whose}: second stands on part, and there is no part at place {i}, from 0"))?;
@@ -217,10 +220,28 @@ impl Chart {
         })
     }
 
-    /// The highest that has to fit, of all that is drawn. Never 0.
+    /// The highest that has to fit, of all that is drawn. Always more than `low`.
     pub fn top(&self) -> f64 {
-        let all = [&self.values, &self.target, &self.earlier].into_iter().flatten().flatten().copied().fold(0.0, f64::max);
-        if all > 0.0 { all } else { 1.0 }
+        let all = self.drawn().fold(0.0, f64::max);
+        if all > 0.0 || self.low() < 0.0 { all } else { 1.0 }
+    }
+
+    /// The lowest that has to fit: 0, or less.
+    pub fn low(&self) -> f64 {
+        self.drawn().fold(0.0, f64::min)
+    }
+
+    fn drawn(&self) -> impl Iterator<Item = f64> + '_ {
+        let several = self.series.iter().flat_map(|s| &s.values);
+        [&self.values, &self.target, &self.earlier].into_iter().flatten().chain(several).flatten().copied()
+    }
+
+    /// The lowest bar under 0: its place, which of several it is, and its number.
+    pub fn lowest(&self) -> Option<(usize, usize, f64)> {
+        let one = [&self.values];
+        let all: Vec<&Values> = if self.series.is_empty() { one.to_vec() } else { self.series.iter().map(|s| &s.values).collect() };
+        let under = all.iter().enumerate().flat_map(|(j, v)| v.iter().enumerate().filter_map(move |(i, v)| v.filter(|v| *v < 0.0).map(|v| (i, j, v))));
+        under.filter(|b| !self.ahead(b.0)).min_by(|a, b| a.2.total_cmp(&b.2))
     }
 
     /// What the number over the highest bar speaks of: the values, or with a second part the foot, since that is what counts.
@@ -313,6 +334,10 @@ pub(crate) fn spread(want: &[f64], gap: f64, from: f64, to: f64) -> Vec<f64> {
 
 /// 1234 is 1,234, and 6.13 is 6.1.
 pub fn number(v: f64) -> String {
+    if v < 0.0 {
+        let n = number(-v);
+        return if n == "0" { n } else { format!("-{n}") };
+    }
     let r = (v * 10.0).round() / 10.0;
     let whole = format!("{}", r.trunc() as i64);
     let mut out = String::new();
@@ -327,9 +352,15 @@ pub fn number(v: f64) -> String {
 
 /// Round steps up to `most`: 1, 2 or 5 times a power of ten, at most so many of them.
 pub fn ticks(most: f64, at_most: usize) -> Vec<f64> {
+    between(0.0, most, at_most)
+}
+
+/// The same from a lowest up. 0 is one of them if it lies between.
+pub fn between(low: f64, top: f64, at_most: usize) -> Vec<f64> {
+    let most = top - low;
     let p = 10f64.powf((most / at_most as f64).log10().floor());
     let step = [1.0, 2.0, 5.0, 10.0].map(|m| m * p).into_iter().find(|s| most / s <= at_most as f64).unwrap_or(p * 10.0);
-    if step > 0.0 { (0..=(most / step) as usize).map(|i| i as f64 * step).collect() } else { vec![0.0] } // too small to be divided
+    if step > 0.0 { ((low / step).ceil() as i64..=(top / step).floor() as i64).map(|i| i as f64 * step).collect() } else { vec![0.0] } // too small to be divided
 }
 
 pub fn mix(a: Colour, b: Colour, t: f64) -> Colour {
@@ -339,6 +370,9 @@ pub fn mix(a: Colour, b: Colour, t: f64) -> Colour {
 pub fn fade(c: Colour, a: f64) -> Colour {
     [c[0], c[1], c[2], (c[3] as f64 * a.clamp(0.0, 1.0)).round() as u8]
 }
+
+/// What can be under 0. A part of a bar can't, nor can a place.
+const BELOW: [&str; 4] = ["values", "value", "earlier", "target"];
 
 /// One object of the JSON, with whose it is for the errors.
 struct Map<'a> {
@@ -378,8 +412,9 @@ impl Map<'_> {
     fn checked(&self, k: &str, v: &Json) -> Result<Option<f64>, String> {
         match v {
             Json::Null => Ok(None),
-            Json::Num(n) if (0.0..1e15).contains(n) => Ok(Some(*n)),
-            _ => Err(format!("{}: {k} has something that is not a number from 0 or null", self.whose)),
+            Json::Num(n) if n.abs() < 1e15 && (*n >= 0.0 || BELOW.contains(&k)) => Ok(Some(*n)),
+            Json::Num(n) if n.abs() < 1e15 => Err(format!("{}: {k} has {n}, and begins at 0", self.whose)),
+            _ => Err(format!("{}: {k} has something that is not a number or null", self.whose)),
         }
     }
 

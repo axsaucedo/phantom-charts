@@ -20,7 +20,7 @@ The size is in pixels for a PNG and in cells for letters. A cell is 16 by 33 pix
 | `bars`, `line` | one mark for each value | `values`, `labels`, `spans`, `unit`, `note`, `target`, `target_name`, `earlier`, `earlier_name`, `now`, `series`, and for bars `rest`, `part`, `part_name`, `second`, `second_name`, `stacked` |
 | `rows` | a bar that lies, with its name and number | `rows` (each `name`, `value`, `earlier`, `note`), `unit`, `note`, `earlier_name` |
 
-- **`values`**: `null` was not counted, and is a gap in a line and a small grey dot under bars. 0 stands on the ground line.
+- **`values`**: `null` was not counted, and is a gap in a line and a small grey dot under bars. 0 stands on the ground line. A number under 0 goes down from it, or in rows to the left, as in [below.json](../examples/below.json). A bar of parts, with `part` or `stacked`, has none.
 - **`now`**: the place, from 0, of the value that is not finished. It is paler, and what comes after it stays empty.
 - **`target`**: one number for all, or a list with one for each value. It steps where it changes, and `null` is a gap.
 - **`earlier`**: the same span before, as a thin grey line. In rows it is a thin grey bar.
