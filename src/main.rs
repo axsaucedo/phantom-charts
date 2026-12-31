@@ -119,26 +119,31 @@ fn run(args: Vec<String>) -> Result<(), String> {
         None => std::io::stdin().read_to_string(&mut text).map(|_| ()).map_err(|e| format!("standard input: {e}"))?,
     }
     let page = read(&text)?;
-    let usual = page.usual();
     let give = |out: &mut std::io::Stdout, b: &[u8]| match out.write_all(b).and_then(|_| out.flush()) {
         Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e.to_string()),
         _ => Ok(()),
     };
     // More rows than a picture in a terminal can have come as letters, unless a picture was asked for.
-    let mode = if by_itself && mode == "picture" && size.is_none() && usual.1 > MARKS.len() { "letters" } else { mode };
+    let mode = if by_itself && mode == "picture" && size.is_none() && page.usual(false, MARKS.len()).is_err() { "letters" } else { mode };
+    let most = match mode {
+        "letters" => 1000,
+        "picture" => MARKS.len(),
+        _ => 20000 / 33,
+    };
+    let size = size.map_or_else(|| page.usual(mode == "letters", most).map(|(w, h)| if mode == "png" { (w * 16, h * 33) } else { (w, h) }), Ok)?;
     if mode == "letters" {
-        let (cols, rows) = cells(size.unwrap_or(usual), mode)?;
+        let (cols, rows) = cells(size, mode)?;
         let g = letters::draw(&page, cols, rows);
         let s = if colour || out.is_terminal() { g.coloured() } else { g.plain() };
         return give(&mut out, s.as_bytes());
     }
     if mode == "png" {
-        let (w, h) = size.unwrap_or((usual.0 * 16, usual.1 * 33));
+        let (w, h) = size;
         let (png, d) = picture(&page, w, h, ground)?;
         std::fs::write(&to, png).map_err(|e| format!("{to}: {e}"))?;
         return give(&mut out, areas(&page, &d, w, h).as_bytes());
     }
-    let (cols, rows) = cells(size.unwrap_or(usual), mode)?;
+    let (cols, rows) = cells(size, mode)?;
     let (png, _) = picture(&page, cols * 16, rows * 33, ground)?;
     give(&mut out, printed(&png, &letters::draw(&page, cols, rows).plain(), cols, rows).as_bytes())
 }

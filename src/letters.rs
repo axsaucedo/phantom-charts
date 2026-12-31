@@ -221,8 +221,8 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
                         Some(v) if *v > 0.0 => {
                             stack(g, x, bw, zero, one, parts);
                             // One of the stack was not counted. A dot would be lost in the line of an axis number.
-                            if c.lacks(k) && row_of(*v) > y + 1 {
-                                g.set(x + (bw - 1) / 2, row_of(*v) - 1, Cell { c: '?', ink: GREY, ground: None });
+                            if c.lacks(k) {
+                                g.set(x + (bw - 1) / 2, (row_of(*v) - 1).max(y + 1), Cell { c: '?', ink: GREY, ground: None });
                             }
                         }
                         Some(v) if *v < 0.0 => down(g, x, bw, zero, -v / one, parts[0].1, parts[0].2),
@@ -294,8 +294,10 @@ fn plot(g: &mut Grid, c: &Chart, y: usize, high: usize) {
                 g.put(&s, if first + bw + long <= x0 + w { first + bw } else { first.saturating_sub(long) }, r, INK);
             }
         }
-        if let Some(k) = c.highest() {
-            let s = c.says_number(c.counts()[k].unwrap_or(0.0)) + if c.lacks(k) { "?" } else { "" };
+        // As a line it is the whole value that is drawn, and not its foot.
+        let counts = if stands { c.counts() } else { &c.values };
+        if let Some(k) = highest(counts) {
+            let s = c.says_number(counts[k].unwrap_or(0.0)) + if c.lacks(k) { "?" } else { "" };
             // Side by side, it stands over the bar that is the highest.
             let (first, bw) = match c.series.iter().position(|s| side && s.values[k] == c.values[k]) {
                 Some(i) => (col_of(k) + i * one_wide, one_wide),

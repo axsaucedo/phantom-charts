@@ -7,7 +7,7 @@ target/release/charts examples/day.json --png day.png --size 1040x1551
 target/release/charts examples/day.json --letters --size 65x47
 ```
 
-The size is in pixels for a PNG and in cells for letters. A cell is 16 by 33 pixels. The ground of the PNG is clear and the text on it light, so it needs a dark one: `--ground "#0d0718"` paints it. A page wider than about 1,500 pixels gets two columns. What has no room is left out from the end. Without a size, a page is 65 by 47 cells, and a chart alone 65 by 16, or as high as its rows need.
+The size is in pixels for a PNG and in cells for letters. A cell is 16 by 33 pixels. The ground of the PNG is clear and the text on it light, so it needs a dark one: `--ground "#0d0718"` paints it. A page wider than about 1,500 pixels gets two columns. What has no room is left out from the end. Without a size, a page is 65 by 47 cells, and a chart alone 65 by 16, or as high as its rows need. More rows than fit into 20,000 pixels are an error.
 
 `target/release/charts --live page.json` shows the page in the terminal with the numbers under the pointer, and follows the file: write a new one, and the picture changes.
 
@@ -21,7 +21,7 @@ The size is in pixels for a PNG and in cells for letters. A cell is 16 by 33 pix
 | `rows` | a bar that lies, with its name and number | `rows` (each `name`, `value`, `earlier`, `note`), `unit`, `note`, `earlier_name` |
 
 - **`values`**: `null` was not counted, and is a gap in a line and a small grey dot under bars. 0 stands on the ground line. A number under 0 goes down from it, or in rows to the left, as in [below.json](../examples/below.json). A bar of parts, with `part` or `stacked`, has none.
-- **In letters,** bars that have no column each, such as those of a year, are drawn as a line, so that none is left out. A stack drawn so shows each of its parts, and no sum.
+- **In letters,** bars that have no column each, such as those of a year, are drawn as a line, so that none is left out. A stack drawn so shows each of its parts, and no sum. A `part` and a `second` are not drawn then, only the whole value.
 - **`now`**: the place, from 0, of the value that is not finished. It is paler, and what comes after it stays empty.
 - **`from`**, **`to`**: where the axis begins and ends, for a line that would look flat from 0, such as `"from": 0.9`. Such a line has no fill, since a fill says how much. Bars stand on 0, so their `from` is at most 0. A number outside is an error.
 - **How numbers are written:** with one digit after the point, and with three or more where all of a chart lies within 1, such as 0.912.

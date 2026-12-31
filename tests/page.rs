@@ -543,6 +543,9 @@ fn a_stack_that_lacks_one_says_so() {
     assert!(over.len() == 1 && over[0] > 20 && column(&p2, over[0]).contains("?▃█"), "{}", letters::draw(&p2, 40, 14).plain());
     // Where that stack is the highest, its number has the sign.
     assert!(letters::draw(&Page::read(&one(r#"{"kind":"bars","stacked":true,"series":[{"name":"a","values":[8,4]},{"name":"b","values":[null,1]}]}"#)).unwrap(), 40, 14).plain().contains("8?"));
+    // Of two that are as high as each other, both have it.
+    let two = Page::read(&one(r#"{"kind":"bars","stacked":true,"series":[{"name":"a","values":[8,8]},{"name":"b","values":[null,null]}]}"#)).unwrap();
+    assert!((22..34).any(|x| column(&two, x).contains('?')), "{}", letters::draw(&two, 40, 14).plain());
     assert!(p.charts[0].lacks(1) && !p.charts[0].lacks(0) && !p.charts[0].lacks(2));
 }
 
@@ -551,7 +554,12 @@ fn a_year_of_bars_is_whole_in_letters() {
     // The highest is on the last day, where a cut would lose it.
     let days: Vec<String> = (0..365).map(|i| if i == 364 { "900".into() } else { "5".to_string() }).collect();
     let v = days.join(",");
-    for chart in [format!(r#"{{"kind":"bars","values":[{v}]}}"#), format!(r#"{{"kind":"bars","stacked":true,"series":[{{"name":"a","values":[{v}]}},{{"name":"b","values":[{v}]}}]}}"#)] {
+    // With a second part too, the number is that of the line, and not of the foot.
+    for chart in [
+        format!(r#"{{"kind":"bars","values":[{v}]}}"#),
+        format!(r#"{{"kind":"bars","values":[{v}],"part":[{p}],"second":[{p}]}}"#, p = ["2"; 365].join(",")),
+        format!(r#"{{"kind":"bars","stacked":true,"series":[{{"name":"a","values":[{v}]}},{{"name":"b","values":[{v}]}}]}}"#),
+    ] {
         let g = letters::draw(&Page::read(&one(&chart)).unwrap(), 65, 16).plain();
         let top = g.lines().skip(1).position(|l| l.contains(|c: char| ('\u{2801}'..='\u{28ff}').contains(&c)));
         assert!(top.is_some_and(|t| t < 9), "{g}");
@@ -565,10 +573,16 @@ fn no_row_is_missing_at_the_usual_size() {
         let rows: Vec<String> = (0..n).map(|i| format!(r#"{{"name":"r{i}","value":{i}}}"#)).collect();
         for title in ["", r#""title":"All","#] {
             let text = format!(r#"{{{title}"charts":[{{"kind":"rows","title":"t","rows":[{}]}}]}}"#, rows.join(","));
-            let (cols, high) = Page::read(&text).unwrap().usual();
+            let (cols, high) = Page::read(&text).unwrap().usual(false, 60).unwrap();
             let (p, d) = drawn(&text, cols, high);
             assert_eq!(d.areas.len(), n, "of {n} rows, {title}");
-            assert!(letters::draw(&p, cols, high).plain().contains(&format!("r{}", n - 1)));
+            // Letters end with the last row.
+            let (cols, high) = p.usual(true, 1000).unwrap();
+            assert!(n < 2 || letters::draw(&p, cols, high).plain().lines().last().unwrap().starts_with(&format!("r{} ", n - 1)));
         }
     }
+    let many = format!(r#"{{"charts":[{{"kind":"rows","rows":[{}]}}]}}"#, [r#"{"name":"a","value":1}"#; 1200].join(","));
+    let p = Page::read(&many).unwrap();
+    assert_eq!(p.usual(false, 606).unwrap_err(), "1200 rows, and the picture has room for 538. Keep the largest, or take --letters");
+    assert_eq!(p.usual(true, 1000).unwrap_err(), "1200 rows, and letters have room for 999. Keep the largest");
 }

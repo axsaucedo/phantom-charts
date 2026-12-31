@@ -106,14 +106,22 @@ impl Page {
     }
 
     /// How many columns and rows it takes if nobody says. A chart alone is not as high as a page, and one of rows has room for all
-    /// of them: 37 pixels each, and those around them.
-    pub fn usual(&self) -> (usize, usize) {
-        let head = if self.title.is_empty() && self.note.is_empty() { 90 } else { 132 };
-        match &self.charts[..] {
-            [c] if c.kind == Kind::Rows => (65, (head + 37 * c.rows.len()).div_ceil(33).max(6)),
+    /// of them. An error if that is more than `most`.
+    pub fn usual(&self, letters: bool, most: usize) -> Result<(usize, usize), String> {
+        let titled = !self.title.is_empty() || !self.note.is_empty();
+        // In a picture a row has 37 pixels, and a cell 33.
+        let (around, each, cell) = if letters { (if titled { 3 } else { 1 }, 1, 1) } else { (if titled { 132 } else { 90 }, 37, 33) };
+        Ok(match &self.charts[..] {
+            [c] if c.kind == Kind::Rows => {
+                let (n, room) = (c.rows.len(), (most * cell - around) / each);
+                if n > room {
+                    return Err(format!("{n} rows, and {} for {room}. Keep the largest{}", if letters { "letters have room" } else { "the picture has room" }, if letters { "" } else { ", or take --letters" }));
+                }
+                (65, (around + each * n).div_ceil(cell).max(3))
+            }
             [c] if matches!(c.kind, Kind::Line | Kind::Bars) => (65, 16),
             _ => (65, 47),
-        }
+        })
     }
 
     fn from(j: &Json) -> Result<Page, String> {
@@ -304,8 +312,7 @@ impl Chart {
 
     /// The place of the highest of what counts, the first of them. None if all are 0 or none.
     pub fn highest(&self) -> Option<usize> {
-        let l = self.counts();
-        (0..l.len()).filter(|i| l[*i].is_some_and(|v| v > 0.0)).fold(None, |b: Option<usize>, i| if b.is_some_and(|b| l[b] >= l[i]) { b } else { Some(i) })
+        highest(self.counts())
     }
 
     /// The last value of one of several that is counted and not ahead, and its place.
@@ -370,6 +377,11 @@ impl Chart {
         out.extend(self.earlier.get(i).map(|v| (self.earlier_name.clone(), *v)));
         out
     }
+}
+
+/// The place of the highest that is over 0, the first of them.
+pub(crate) fn highest(l: &Values) -> Option<usize> {
+    (0..l.len()).filter(|i| l[*i].is_some_and(|v| v > 0.0)).fold(None, |b: Option<usize>, i| if b.is_some_and(|b| l[b] >= l[i]) { b } else { Some(i) })
 }
 
 /// The highest of several at each place, or their sum. None where none was counted.
