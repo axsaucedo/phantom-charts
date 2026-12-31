@@ -32,6 +32,7 @@ jobs:
           rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal --component clippy --component rustfmt
           brew install --quiet ruff shellcheck tmux fzf neovim jq coreutils dust
           npm install --global --silent ccusage@20.0.46
+          python3 -m pip install --quiet --break-system-packages pillow==12.3.0
           ph=$(git ls-remote https://github.com/axsaucedo/phactory.git refs/heads/main | cut -f1)
           [ -n "$ph" ] || { echo "GitHub names no main of ph"; exit 1; }
           echo "ph=$ph" >> "$GITHUB_OUTPUT"
