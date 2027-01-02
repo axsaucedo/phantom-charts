@@ -48,7 +48,7 @@ SIDE := files lint rust
 TIMED := live in_ph hover_in_ph
 OTHERS := ph.py screen.py
 RESULTS := $(CURDIR)/tmp/test-all
-RUN_files = for f in $$(ls tests | grep -v -e __pycache__ -e "\.rs$$"); do case " $(OTHERS) $(TIMED:%=%.py) " in *" $$f "*) ;; *) echo "FAIL tests/$$f is no part of make test-all and has no reason"; exit 1;; esac; done
+RUN_files = for f in $$(ls tests | grep -v -e __pycache__ -e "\.rs$$"); do case " $(OTHERS) $(TIMED:%=%.py) " in *" $$f "*) ;; *) echo "FAIL tests/$$f is no part of make test-all and has no reason"; exit 1;; esac; done; echo "each file in tests/ has its place"
 RUN_lint = $(MAKE) lint
 RUN_rust = cargo test --release --locked
 
@@ -64,9 +64,9 @@ test-all: build
 	count() { cat "$(RESULTS)"/*.log | grep -cE "$$1"; }; \
 	echo "test-all: $$good parts passed, $$bad failed, $$none did not run. $$(count '^ok |^test .*\.\.\. ok$$') checks are ok, $$(count '^FAIL |^test .*\.\.\. FAILED$$') wrong, $$(count '^test .*\.\.\. ignored') left out"; exit $$worst
 
-# One part, which is the file of its name in tests/ if nothing else is said above. What it says goes into a file, and all of it is shown if it fails.
+# One part, which is the file of its name in tests/ if nothing else is said above. What it says goes into a file, and all of it is shown if it fails. One that says nothing has checked nothing, so it fails too.
 part-%:
-	@( $(or $(RUN_$*),"$(PY)" tests/$*.py) ) > "$(RESULTS)/$*.log" 2>&1; code=$$?; [ $$code = 0 ] && echo "passed  $*" || { echo "FAILED  $*, with $$code:"; cat "$(RESULTS)/$*.log"; }; echo $$code > "$(RESULTS)/$*.code"
+	@( $(or $(RUN_$*),"$(PY)" tests/$*.py) ) > "$(RESULTS)/$*.log" 2>&1; code=$$?; [ $$code != 0 ] || grep -q . "$(RESULTS)/$*.log" || { echo "it said nothing" > "$(RESULTS)/$*.log"; code=1; }; [ $$code = 0 ] && echo "passed  $*" || { echo "FAILED  $*, with $$code:"; cat "$(RESULTS)/$*.log"; }; echo $$code > "$(RESULTS)/$*.code"
 
 lint:
 	@cargo clippy --release --locked --all-targets -- -D warnings
